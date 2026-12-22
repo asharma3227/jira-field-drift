@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+.env
+
+# Snapshots can identify internal field names. Keep local captures private by default.
+jira-fields*.json
+!examples/*.json
