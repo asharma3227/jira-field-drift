@@ -1,0 +1,23 @@
+{
+  "fields": [
+    {
+      "id": "customfield_10001",
+      "is_locked": false,
+      "key": "customfield_10001",
+      "name": "Customer tier",
+      "schema_custom": "com.atlassian.jira.plugin.system.customfieldtypes:select",
+      "schema_custom_id": 10001,
+      "schema_type": "option"
+    },
+    {
+      "id": "customfield_10002",
+      "is_locked": false,
+      "key": "customfield_10002",
+      "name": "Data domain",
+      "schema_custom": "com.atlassian.jira.plugin.system.customfieldtypes:select",
+      "schema_custom_id": 10002,
+      "schema_type": "option"
+    }
+  ],
+  "version": 1
+}
