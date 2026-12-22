@@ -1,0 +1,32 @@
+{
+  "fields": [
+    {
+      "id": "customfield_10001",
+      "is_locked": false,
+      "key": "customfield_10001",
+      "name": "Customer tier",
+      "schema_custom": "com.atlassian.jira.plugin.system.customfieldtypes:multiselect",
+      "schema_custom_id": 10001,
+      "schema_type": "array"
+    },
+    {
+      "id": "customfield_10002",
+      "is_locked": false,
+      "key": "customfield_10002",
+      "name": "Data product",
+      "schema_custom": "com.atlassian.jira.plugin.system.customfieldtypes:select",
+      "schema_custom_id": 10002,
+      "schema_type": "option"
+    },
+    {
+      "id": "customfield_10003",
+      "is_locked": false,
+      "key": "customfield_10003",
+      "name": "Risk score",
+      "schema_custom": "com.atlassian.jira.plugin.system.customfieldtypes:float",
+      "schema_custom_id": 10003,
+      "schema_type": "number"
+    }
+  ],
+  "version": 1
+}
