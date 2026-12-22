@@ -1,0 +1,51 @@
+"""Command line interface for jira-field-drift."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from collections import Counter
+from pathlib import Path
+
+from .compare import Severity, compare_fields
+from .snapshot import fetch_jira_fields_from_environment, read_snapshot, write_snapshot
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="jira-field-drift", description="Detect Jira field metadata drift.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    snapshot = commands.add_parser("snapshot", help="Fetch field metadata and write a snapshot.")
+    snapshot.add_argument("--output", type=Path, required=True, help="Output JSON snapshot path.")
+    check = commands.add_parser("check", help="Compare a baseline snapshot with a current snapshot.")
+    check.add_argument("baseline", type=Path)
+    check.add_argument("current", type=Path)
+    check.add_argument("--format", choices=("text", "json"), default="text")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        if args.command == "snapshot":
+            fields = fetch_jira_fields_from_environment()
+            write_snapshot(args.output, fields)
+            print(f"Saved {len(fields)} fields to {args.output}")
+            return 0
+
+        changes = compare_fields(read_snapshot(args.baseline), read_snapshot(args.current))
+    except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as error:
+        print(f"error: {error}")
+        return 1
+
+    counts = Counter(change.severity for change in changes)
+    if args.format == "json":
+        print(json.dumps({"changes": [{"severity": item.severity, "field_id": item.field_id, "message": item.message} for item in changes]}, indent=2))
+    else:
+        for change in changes:
+            print(f"{change.severity.upper():<8} {change.field_id}: {change.message}")
+        print(f"Summary: {counts[Severity.BREAKING]} breaking, {counts[Severity.WARNING]} warning, {counts[Severity.INFO]} info")
+    return 2 if counts[Severity.BREAKING] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
