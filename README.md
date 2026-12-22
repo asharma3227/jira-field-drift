@@ -1,0 +1,106 @@
+# jira-field-drift
+
+Detect breaking changes in Jira field metadata before they break dbt models, dashboards, or warehouse pipelines.
+
+Jira administrators can rename, remove, or change the type of a custom field. Those configuration changes can silently invalidate downstream data assumptions. `jira-field-drift` stores a minimal snapshot of field metadata and compares it with a later snapshot.
+
+## What it detects
+
+- removed fields — **breaking**
+- field type changes — **breaking**
+- custom type changes — **breaking**
+- field renames — warning
+- new fields — informational
+
+It reads field metadata only. It never fetches Jira issues, comments, attachments, or user data.
+
+## Quick start: try it without Jira
+
+Clone the repository and install the project into a virtual environment:
+
+```bash
+git clone https://github.com/asharma3227/jira-field-drift.git
+cd jira-field-drift
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[dev]'
+```
+
+Then run the synthetic example. It needs no Jira account or credentials:
+
+```bash
+jira-field-drift check examples/baseline-fields.json examples/current-fields.json
+```
+
+Expected result:
+
+```text
+INFO     customfield_10003: added: Risk score
+BREAKING customfield_10001: type changed from option to array
+WARNING  customfield_10002: renamed from Data domain to Data product
+Summary: 1 breaking, 1 warning, 1 info
+```
+
+The command returns exit code `2` when breaking drift is detected. This is deliberate: a CI job can fail before an incompatible Jira schema reaches a warehouse or dashboard.
+
+## Installation
+
+```bash
+pip install jira-field-drift
+```
+
+The PyPI package will be available after the first package release. Until then, install directly from GitHub:
+
+```bash
+pip install 'git+https://github.com/asharma3227/jira-field-drift.git'
+```
+
+## Capture a Jira Cloud snapshot
+
+Create a Jira API token and provide it through environment variables. Do not commit the token or snapshots from an internal Jira site.
+
+```bash
+export JIRA_BASE_URL="https://your-site.atlassian.net"
+export JIRA_EMAIL="you@example.com"
+read -s "JIRA_API_TOKEN?Paste Jira API token: "
+export JIRA_API_TOKEN
+echo
+
+jira-field-drift snapshot --output jira-fields-baseline.json
+```
+
+The command calls Jira Cloud's `GET /rest/api/3/field` endpoint and persists only these fields: ID, name, schema type, custom type, custom ID, key, and lock state. Jira returns fields visible to the authenticated user; use a consistent service account for meaningful comparisons. See the [Atlassian API documentation](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-fields/).
+
+## Compare snapshots
+
+```bash
+jira-field-drift check jira-fields-baseline.json jira-fields-current.json
+echo $? # 0: no breaking changes; 2: breaking changes found
+```
+
+Use `--format json` to integrate with CI or an orchestration system:
+
+```bash
+jira-field-drift check baseline.json current.json --format json
+```
+
+Run the test suite while contributing:
+
+```bash
+pytest
+```
+
+## Privacy and security
+
+- The CLI reads configuration from environment variables, never command-line arguments.
+- API tokens are never written to snapshots or output.
+- Snapshot files are ignored by Git by default; only the synthetic examples are tracked.
+- A snapshot may contain internal field names. Review it before sharing or committing it.
+
+## First release scope
+
+Version 0.1 intentionally focuses on field-level schema drift. It does not yet inspect field contexts, screen mappings, option values, or issue data.
+
+## License
+
+MIT. Copyright 2026 A Sharma 32.
