@@ -12,6 +12,13 @@ from .compare import Severity, compare_fields
 from .snapshot import fetch_jira_fields_from_environment, read_snapshot, write_snapshot
 
 
+# Severities that fail the check for each --fail-on threshold.
+FAIL_ON = {
+    "breaking": frozenset({Severity.BREAKING}),
+    "warning": frozenset({Severity.BREAKING, Severity.WARNING}),
+}
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="jira-field-drift", description="Detect Jira field metadata drift.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -21,6 +28,12 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("baseline", type=Path)
     check.add_argument("current", type=Path)
     check.add_argument("--format", choices=("text", "json"), default="text")
+    check.add_argument(
+        "--fail-on",
+        choices=tuple(FAIL_ON),
+        default="breaking",
+        help="Lowest severity that makes the command exit with status 2 (default: breaking).",
+    )
     return parser
 
 
@@ -46,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
         for change in changes:
             print(f"{change.severity.upper():<8} {change.field_id}: {change.message}")
         print(f"Summary: {counts[Severity.BREAKING]} breaking, {counts[Severity.WARNING]} warning, {counts[Severity.INFO]} info")
-    return 2 if counts[Severity.BREAKING] else 0
+    return 2 if any(change.severity in FAIL_ON[args.fail_on] for change in changes) else 0
 
 
 if __name__ == "__main__":

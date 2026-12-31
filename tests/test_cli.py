@@ -94,3 +94,34 @@ def test_check_without_drift_exits_zero(capsys) -> None:
 
     assert main(["check", baseline, baseline]) == 0
     assert capsys.readouterr().out == "Summary: 0 breaking, 0 warning, 0 info\n"
+
+
+def write_snapshot_file(path: Path, fields: list) -> Path:
+    path.write_text(json.dumps({"version": 1, "fields": fields}), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("fail_on", "expected"),
+    [(None, 0), ("breaking", 0), ("warning", 2)],
+)
+def test_fail_on_controls_whether_warnings_fail_the_check(tmp_path, capsys, fail_on, expected) -> None:
+    baseline = write_snapshot_file(tmp_path / "baseline.json", [{"id": "customfield_1", "name": "Data domain"}])
+    current = write_snapshot_file(tmp_path / "current.json", [{"id": "customfield_1", "name": "Data product"}, {"id": "customfield_2", "name": "New"}])
+    options = [] if fail_on is None else ["--fail-on", fail_on]
+
+    assert main(["check", str(baseline), str(current), *options]) == expected
+    assert "Summary: 0 breaking, 1 warning, 1 info" in capsys.readouterr().out
+
+
+def test_fail_on_warning_still_fails_on_breaking_drift(capsys) -> None:
+    result = main(["check", str(EXAMPLES / "baseline-fields.json"), str(EXAMPLES / "current-fields.json"), "--fail-on", "warning"])
+
+    assert result == 2
+
+
+def test_fail_on_ignores_informational_drift(tmp_path, capsys) -> None:
+    baseline = write_snapshot_file(tmp_path / "baseline.json", [])
+    current = write_snapshot_file(tmp_path / "current.json", [{"id": "customfield_2", "name": "New"}])
+
+    assert main(["check", str(baseline), str(current), "--fail-on", "warning"]) == 0

@@ -79,8 +79,16 @@ The command calls Jira Cloud's `GET /rest/api/3/field` endpoint and persists onl
 
 ```bash
 jira-field-drift check jira-fields-baseline.json jira-fields-current.json
-echo $? # 0: no breaking changes; 2: breaking changes found
+echo $? # 0: no breaking changes; 2: breaking changes found; 1: the check could not run
 ```
+
+Renames are warnings because Jira keeps the field ID, but they still break anything that refers to a field by its display name, such as JQL filters, dashboards or column mappings. To fail on warnings as well, use `--fail-on warning`:
+
+```bash
+jira-field-drift check baseline.json current.json --fail-on warning
+```
+
+`--fail-on` accepts `breaking` (the default) or `warning`. Informational changes such as new fields never fail the check.
 
 Use `--format json` to integrate with CI or an orchestration system:
 
