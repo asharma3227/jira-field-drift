@@ -105,6 +105,12 @@ jira-field-drift check jira-fields-baseline.json jira-fields-current.json
 echo $? # 0: no breaking changes; 2: breaking changes found; 1: the check could not run (including invalid arguments)
 ```
 
+To compare a baseline with Jira as it is now, without writing a current snapshot to disk, use `--live` instead of a second file. It reads the same `JIRA_*` environment variables as `snapshot`, and fetches contexts and options too when the baseline includes them (which needs the Administer Jira permission):
+
+```bash
+jira-field-drift check jira-fields-baseline.json --live
+```
+
 Renames are warnings because Jira keeps the field ID, but they still break anything that refers to a field by its display name, such as JQL filters, dashboards or column mappings. To fail on warnings as well, use `--fail-on warning`:
 
 ```bash
@@ -171,6 +177,7 @@ pytest
 - API tokens are never written to snapshots or output, and are only ever sent over HTTPS to `JIRA_BASE_URL`. Redirects are reported as errors rather than followed, so the token cannot be forwarded to another host.
 - Snapshot files are ignored by Git by default; only the synthetic examples are tracked.
 - A snapshot may contain internal field names. Review it before sharing or committing it.
+- `check --live` keeps Jira's current configuration in memory, so only the reviewed baseline needs to be stored.
 
 ## Scope
 

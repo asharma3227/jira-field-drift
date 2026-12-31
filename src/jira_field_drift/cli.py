@@ -40,9 +40,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Also capture custom field contexts and select-list options (needs the Administer Jira permission).",
     )
-    check = commands.add_parser("check", help="Compare a baseline snapshot with a current snapshot.")
-    check.add_argument("baseline", type=Path)
-    check.add_argument("current", type=Path)
+    check = commands.add_parser("check", help="Compare a baseline snapshot with a current snapshot or with Jira itself.")
+    check.add_argument("baseline", type=Path, help="Baseline snapshot.")
+    check.add_argument("current", type=Path, nargs="?", help="Current snapshot. Omit it when using --live.")
+    check.add_argument(
+        "--live",
+        action="store_true",
+        help="Compare the baseline with Jira directly, using the JIRA_* environment variables, without writing a snapshot.",
+    )
     check.add_argument("--format", choices=tuple(RENDERERS), default="text", help="Report format (default: text).")
     check.add_argument(
         "--fail-on",
@@ -54,7 +59,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "check" and args.live == (args.current is not None):
+        parser.error("check needs either a current snapshot or --live, but not both")
     try:
         if args.command == "snapshot":
             fields = fetch_jira_fields_from_environment(include_options=args.include_options)
@@ -66,7 +74,13 @@ def main(argv: list[str] | None = None) -> int:
             print(message)
             return 0
 
-        changes = compare_fields(read_snapshot(args.baseline), read_snapshot(args.current))
+        baseline = read_snapshot(args.baseline)
+        if args.live:
+            # Fetch contexts only when the baseline has them; otherwise they could not be compared anyway.
+            current = fetch_jira_fields_from_environment(include_options=any(field.contexts is not None for field in baseline))
+        else:
+            current = read_snapshot(args.current)
+        changes = compare_fields(baseline, current)
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as error:
         # Keep stdout reserved for the report so `--format json` stays parseable.
         print(f"error: {error}", file=sys.stderr)

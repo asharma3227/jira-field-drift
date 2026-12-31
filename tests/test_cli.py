@@ -186,3 +186,79 @@ def test_help_still_exits_0(capsys) -> None:
 
     assert exit_info.value.code == 0
     assert "--fail-on" in capsys.readouterr().out
+
+
+LIVE_FIELDS = [
+    {"id": "customfield_10001", "key": "customfield_10001", "name": "Customer tier", "isLocked": False, "schema": {"type": "option", "custom": "com.atlassian.jira.plugin.system.customfieldtypes:select", "customId": 10001}},
+    {"id": "customfield_10002", "key": "customfield_10002", "name": "Data product", "isLocked": False, "schema": {"type": "option", "custom": "com.atlassian.jira.plugin.system.customfieldtypes:select", "customId": 10002}},
+]
+
+
+@pytest.mark.usefixtures("jira_env")
+def test_check_live_compares_the_baseline_with_jira_without_writing_files(tmp_path, monkeypatch, capsys, fake_jira) -> None:
+    monkeypatch.chdir(tmp_path)
+    select = "com.atlassian.jira.plugin.system.customfieldtypes:select"
+    baseline = write_snapshot_file(
+        tmp_path / "baseline.json",
+        [
+            {"id": "customfield_10001", "name": "Customer tier", "schema_type": "option", "schema_custom": select},
+            {"id": "customfield_10002", "name": "Data domain", "schema_type": "option", "schema_custom": select},
+        ],
+    )
+    fake_jira.respond(LIVE_FIELDS)
+
+    result = main(["check", str(baseline), "--live", "--fail-on", "warning"])
+
+    assert result == 2
+    assert capsys.readouterr().out.splitlines() == [
+        "WARNING  customfield_10002: renamed from Data domain to Data product",
+        "Summary: 0 breaking, 1 warning, 0 info",
+    ]
+    assert fake_jira.paths == ["/rest/api/3/field"], "contexts are not fetched for a baseline without them"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["baseline.json"]
+
+
+@pytest.mark.usefixtures("jira_env")
+def test_check_live_fetches_contexts_when_the_baseline_has_them(capsys, fake_jira) -> None:
+    fake_jira.respond(LIVE_FIELDS)
+    fake_jira.route("/rest/api/3/field/customfield_10001/context?startAt=0&maxResults=100", {"isLast": True, "values": [{"id": "10200", "name": "Default Configuration Scheme for Customer tier"}]})
+    fake_jira.route(
+        "/rest/api/3/field/customfield_10001/context/10200/option?startAt=0&maxResults=100",
+        {"isLast": True, "values": [{"id": "10100", "value": "Gold"}, {"id": "10101", "value": "Silver"}]},
+    )
+    fake_jira.route("/rest/api/3/field/customfield_10002/context?startAt=0&maxResults=100", {"isLast": True, "values": [{"id": "10201", "name": "Default Configuration Scheme for Data domain"}]})
+    fake_jira.route(
+        "/rest/api/3/field/customfield_10002/context/10201/option?startAt=0&maxResults=100",
+        {"isLast": True, "values": [{"id": "10110", "value": "Finance"}, {"id": "10111", "value": "Sales"}, {"id": "10112", "value": "Legacy"}, {"id": "10113", "value": "Operations"}]},
+    )
+
+    result = main(["check", str(EXAMPLES / "baseline-fields.json"), "--live"])
+
+    assert result == 2
+    assert capsys.readouterr().out.splitlines() == [
+        "BREAKING customfield_10001: option removed: Bronze (context: Default Configuration Scheme for Customer tier)",
+        "WARNING  customfield_10002: renamed from Data domain to Data product",
+        "Summary: 1 breaking, 1 warning, 0 info",
+    ]
+
+
+@pytest.mark.parametrize("argv", [["check", "baseline.json"], ["check", "baseline.json", "current.json", "--live"]])
+def test_check_requires_exactly_one_of_current_and_live(capsys, argv) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        main(argv)
+
+    assert exit_info.value.code == 1
+    assert "check needs either a current snapshot or --live, but not both" in capsys.readouterr().err
+
+
+def test_check_live_reports_missing_configuration(monkeypatch, capsys, fake_jira) -> None:
+    for name in ("JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+
+    assert main(["check", str(EXAMPLES / "baseline-fields.json"), "--live"]) == 1
+    assert "missing required environment variable(s)" in capsys.readouterr().err
+
+
+def test_check_live_reads_the_baseline_before_calling_jira(tmp_path, capsys, fake_jira) -> None:
+    assert main(["check", str(tmp_path / "missing.json"), "--live"]) == 1
+    assert fake_jira.requests == []
