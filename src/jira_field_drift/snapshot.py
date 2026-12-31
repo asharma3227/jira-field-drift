@@ -282,33 +282,35 @@ def get_all_pages(connection: JiraConnection, path: str) -> list[Any]:
 def fetch_field_contexts(connection: JiraConnection, field: Field) -> tuple[FieldContext, ...] | None:
     """Fetch a custom field's contexts, with options for select-list fields.
 
-    Returns None when Jira reports the field has no context API (HTTP 404), so
-    that field is recorded as "not captured" rather than as having no contexts.
+    Returns None when Jira answers HTTP 404 for the field's contexts or for
+    one of its contexts' options (no context API, or a context deleted while
+    the snapshot ran), so the field is recorded as "not captured" instead of
+    as having lost contexts or options.
     """
     field_path = f"/rest/api/3/field/{quote(field.id, safe='')}/context"
     try:
-        raw_contexts = get_all_pages(connection, field_path)
+        return tuple(_fetch_context(connection, field, field_path, index, raw) for index, raw in enumerate(get_all_pages(connection, field_path)))
     except JiraError as error:
         if error.status == 404:
             return None
         if error.status == 403:
             raise JiraError(f"{error}. Reading field contexts and options requires the Administer Jira global permission", 403) from error
         raise
-    contexts = []
-    for index, raw_context in enumerate(raw_contexts):
-        options: list[FieldOption] = []
-        if field.schema_custom in OPTION_FIELD_TYPES and isinstance(raw_context, dict) and raw_context.get("id") not in (None, ""):
-            option_path = f"{field_path}/{quote(str(raw_context['id']), safe='')}/option"
-            for option_index, raw_option in enumerate(get_all_pages(connection, option_path)):
-                try:
-                    options.append(FieldOption.from_jira(raw_option))
-                except ValueError as error:
-                    raise JiraError(f"Jira returned an unexpected option at index {option_index} of {option_path}: {error}") from error
-        try:
-            contexts.append(FieldContext.from_jira(raw_context, options))
-        except ValueError as error:
-            raise JiraError(f"Jira returned an unexpected context at index {index} of {field_path}: {error}") from error
-    return tuple(contexts)
+
+
+def _fetch_context(connection: JiraConnection, field: Field, field_path: str, index: int, raw_context: Any) -> FieldContext:
+    options: list[FieldOption] = []
+    if field.schema_custom in OPTION_FIELD_TYPES and isinstance(raw_context, dict) and raw_context.get("id") not in (None, ""):
+        option_path = f"{field_path}/{quote(str(raw_context['id']), safe='')}/option"
+        for option_index, raw_option in enumerate(get_all_pages(connection, option_path)):
+            try:
+                options.append(FieldOption.from_jira(raw_option))
+            except ValueError as error:
+                raise JiraError(f"Jira returned an unexpected option at index {option_index} of {option_path}: {error}") from error
+    try:
+        return FieldContext.from_jira(raw_context, options)
+    except ValueError as error:
+        raise JiraError(f"Jira returned an unexpected context at index {index} of {field_path}: {error}") from error
 
 
 def fetch_jira_fields(connection: JiraConnection, include_options: bool = False) -> list[Field]:

@@ -173,3 +173,27 @@ def test_snapshot_command_with_options_writes_a_comparable_snapshot(tmp_path, ca
     assert capsys.readouterr().out == f"Saved 2 fields to {output}, with contexts for 1 custom field\n"
     tier = {field.id: field for field in read_snapshot(output)}["customfield_1"]
     assert tier == Field(id="customfield_1", name="Tier", schema_type="option", schema_custom=SELECT, schema_custom_id=1, contexts=(FieldContext("10200", "Default", (FieldOption("10100", "Gold"),)),))
+
+
+@pytest.mark.usefixtures("jira_env")
+def test_a_context_that_disappears_before_its_options_are_read_is_not_captured(fake_jira) -> None:
+    fake_jira.respond(FIELDS[:3])
+    fake_jira.route(contexts_path("customfield_1"), page([{"id": "10200", "name": "Default"}]))
+    fake_jira.route(options_path("customfield_1", "10200"), error=http_error(404))
+    fake_jira.route(contexts_path("customfield_2"), page([{"id": "10201", "name": "Default"}]))
+    fake_jira.route(options_path("customfield_2", "10201"), page([{"id": "10110", "value": "EMEA"}]))
+
+    fields = {field.id: field for field in fetch_jira_fields_from_environment(include_options=True)}
+
+    assert fields["customfield_1"].contexts is None, "recording no options would look like every option was removed"
+    assert fields["customfield_2"].contexts == (FieldContext("10201", "Default", (FieldOption("10110", "EMEA"),)),)
+
+
+@pytest.mark.usefixtures("jira_env")
+def test_option_permission_errors_explain_the_permission_needed(fake_jira) -> None:
+    fake_jira.respond(FIELDS[:2])
+    fake_jira.route(contexts_path("customfield_1"), page([{"id": "10200", "name": "Default"}]))
+    fake_jira.route(options_path("customfield_1", "10200"), error=http_error(403))
+
+    with pytest.raises(RuntimeError, match=r"/context/10200/option.*HTTP 403.*requires the Administer Jira global permission"):
+        fetch_jira_fields_from_environment(include_options=True)

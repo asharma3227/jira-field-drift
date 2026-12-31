@@ -88,7 +88,7 @@ To also capture custom field contexts and their select-list options, add `--incl
 jira-field-drift snapshot --include-options --output jira-fields-baseline.json
 ```
 
-This reads `GET /rest/api/3/field/{fieldId}/context` for every custom field, and `GET /rest/api/3/field/{fieldId}/context/{contextId}/option` for every context of a select list, multi-select, radio button, checkbox or cascading select field, following pagination. That is at least one extra request per custom field, so it takes longer on large sites, and Jira only allows it for accounts with the Administer Jira global permission. A field whose context endpoint returns `404` is saved without contexts and skipped by context comparisons. Capture the baseline and later snapshots the same way, because contexts are only compared when both snapshots include them.
+This reads `GET /rest/api/3/field/{fieldId}/context` for every custom field, and `GET /rest/api/3/field/{fieldId}/context/{contextId}/option` for every context of a select list, multi-select, radio button, checkbox or cascading select field, following pagination. That is at least one extra request per custom field, so it takes longer on large sites, and Jira only allows it for accounts with the Administer Jira global permission. A field for which Jira answers `404` when its contexts or options are read (for example, a context deleted while the snapshot runs) is saved without contexts and skipped by context comparisons. Capture the baseline and later snapshots the same way, because contexts are only compared when both snapshots include them.
 
 `JIRA_BASE_URL` must start with `https://`; the CLI refuses plain HTTP because the API token is sent with every request.
 
