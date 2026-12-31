@@ -82,11 +82,19 @@ echo
 jira-field-drift snapshot --output jira-fields-baseline.json
 ```
 
+To also capture custom field contexts and their select-list options, add `--include-options`:
+
+```bash
+jira-field-drift snapshot --include-options --output jira-fields-baseline.json
+```
+
+This reads `GET /rest/api/3/field/{fieldId}/context` for every custom field, and `GET /rest/api/3/field/{fieldId}/context/{contextId}/option` for every context of a select list, multi-select, radio button, checkbox or cascading select field, following pagination. That is at least one extra request per custom field, so it takes longer on large sites, and Jira only allows it for accounts with the Administer Jira global permission. A field whose context endpoint returns `404` is saved without contexts and skipped by context comparisons. Capture the baseline and later snapshots the same way, because contexts are only compared when both snapshots include them.
+
 `JIRA_BASE_URL` must start with `https://`; the CLI refuses plain HTTP because the API token is sent with every request.
 
 Rate-limited (`429`) and temporarily failing (`500`, `502`, `503`, `504`) requests are retried up to three times. The CLI waits for the `Retry-After` header when Jira sends one, and otherwise backs off for 1, 2 and 4 seconds; if Jira asks for a wait longer than 60 seconds the command stops with an error instead.
 
-The command calls Jira Cloud's `GET /rest/api/3/field` endpoint and persists only these fields: ID, name, schema type, array item type, custom type, custom ID, key, and lock state. Jira returns fields visible to the authenticated user; use a consistent service account for meaningful comparisons. See the [Atlassian API documentation](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-fields/).
+The command calls Jira Cloud's `GET /rest/api/3/field` endpoint and persists only these fields: ID, name, schema type, array item type, custom type, custom ID, key, and lock state; with `--include-options` it adds context IDs and names, and option IDs, values, disabled flags and parent option IDs. Jira returns fields visible to the authenticated user; use a consistent service account for meaningful comparisons. See the [Atlassian API documentation](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-fields/).
 
 Snapshots are written in format version 2. Version 1 snapshots written by jira-field-drift 0.1 can still be used as a baseline. In version 2 a field may also carry a `contexts` array holding each context's ID and name and its options' ID, value, disabled flag and parent option ID, as in the files under `examples/`. A field without `contexts` was captured without context data.
 

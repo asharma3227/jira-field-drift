@@ -49,6 +49,15 @@ def _require_id(raw: dict[str, Any]) -> str:
     return raw["id"]
 
 
+def _jira_object(raw: Any) -> dict[str, Any]:
+    """Check a Jira API entry is an object with an ID, which Jira may send as a number."""
+    if not isinstance(raw, dict):
+        raise ValueError(f"expected an object, got {json_type_name(raw)}")
+    if raw.get("id") in (None, ""):
+        raise ValueError("missing 'id'")
+    return raw
+
+
 def _require_string(raw: dict[str, Any], key: str) -> str:
     if not isinstance(raw.get(key), str):
         raise ValueError(f"'{key}' must be a string")
@@ -92,6 +101,20 @@ class FieldOption:
             raise ValueError("'parent_id' must be a non-empty string or null")
         return cls(id=_require_id(raw), value=_require_string(raw, "value"), disabled=disabled, parent_id=parent_id)
 
+    @classmethod
+    def from_jira(cls, raw: Any) -> "FieldOption":
+        """Build an option from a /rest/api/3/field/{fieldId}/context/{contextId}/option entry."""
+        raw = _jira_object(raw)
+        parent_id = raw.get("optionId")  # Jira's name for a cascading option's parent
+        return cls.from_snapshot(
+            {
+                "id": str(raw["id"]),
+                "value": raw.get("value"),
+                "disabled": False if raw.get("disabled") is None else raw["disabled"],
+                "parent_id": None if parent_id in (None, "") else str(parent_id),
+            }
+        )
+
 
 @dataclass(frozen=True)
 class FieldContext:
@@ -106,6 +129,12 @@ class FieldContext:
         raw = _require_object(raw, ("id", "name", "options"))
         options = _parse_items(raw.get("options", []), "options", FieldOption.from_snapshot)
         return cls(id=_require_id(raw), name=_require_string(raw, "name"), options=tuple(options))
+
+    @classmethod
+    def from_jira(cls, raw: Any, options: Iterable[FieldOption] = ()) -> "FieldContext":
+        """Build a context from a /rest/api/3/field/{fieldId}/context entry and its fetched options."""
+        raw = _jira_object(raw)
+        return cls.from_snapshot({"id": str(raw["id"]), "name": raw.get("name"), "options": [asdict(option) for option in options]})
 
     def to_dict(self) -> dict[str, Any]:
         options = sorted(self.options, key=lambda option: id_sort_key(option.id))
@@ -146,10 +175,7 @@ class Field:
         The result goes through the same validation as snapshot entries, so a
         snapshot written from Jira data can always be read back.
         """
-        if not isinstance(raw, dict):
-            raise ValueError(f"expected an object, got {json_type_name(raw)}")
-        if raw.get("id") in (None, ""):
-            raise ValueError("missing 'id'")
+        raw = _jira_object(raw)
         schema = raw.get("schema") or {}
         if not isinstance(schema, dict):
             raise ValueError(f"'schema' must be an object, got {json_type_name(schema)}")

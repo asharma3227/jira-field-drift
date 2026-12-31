@@ -26,6 +26,11 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     snapshot = commands.add_parser("snapshot", help="Fetch field metadata and write a snapshot.")
     snapshot.add_argument("--output", type=Path, required=True, help="Output JSON snapshot path.")
+    snapshot.add_argument(
+        "--include-options",
+        action="store_true",
+        help="Also capture custom field contexts and select-list options (needs the Administer Jira permission).",
+    )
     check = commands.add_parser("check", help="Compare a baseline snapshot with a current snapshot.")
     check.add_argument("baseline", type=Path)
     check.add_argument("current", type=Path)
@@ -43,9 +48,13 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         if args.command == "snapshot":
-            fields = fetch_jira_fields_from_environment()
+            fields = fetch_jira_fields_from_environment(include_options=args.include_options)
             write_snapshot(args.output, fields)
-            print(f"Saved {len(fields)} fields to {args.output}")
+            message = f"Saved {len(fields)} fields to {args.output}"
+            if args.include_options:
+                captured = sum(field.contexts is not None for field in fields)
+                message += f", with contexts for {captured} custom field{'' if captured == 1 else 's'}"
+            print(message)
             return 0
 
         changes = compare_fields(read_snapshot(args.baseline), read_snapshot(args.current))

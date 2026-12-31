@@ -6,17 +6,25 @@ import base64
 import json
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, OpenerDirector, Request, build_opener
 
-from .models import Field, duplicate_field_ids, json_type_name
+from .models import Field, FieldContext, FieldOption, duplicate_field_ids, json_type_name
+
+
+class JiraError(RuntimeError):
+    """A failed Jira request; status is the HTTP status code when Jira answered."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class _RefuseRedirects(HTTPRedirectHandler):
@@ -131,9 +139,9 @@ class JiraConnection:
             except HTTPError as error:
                 delay = _retry_delay(error, attempt)
                 if delay is None:
-                    raise RuntimeError(_describe_http_error(error, path, attempt)) from error
+                    raise JiraError(_describe_http_error(error, path, attempt), error.code) from error
             except URLError as error:
-                raise RuntimeError("could not reach Jira; verify JIRA_BASE_URL and network access") from error
+                raise JiraError("could not reach Jira; verify JIRA_BASE_URL and network access") from error
             _sleep(delay)
             attempt += 1
 
@@ -141,7 +149,7 @@ class JiraConnection:
             return json.loads(body.decode("utf-8"))
         except ValueError as error:
             # Typically an HTML login, SSO or proxy page rather than the REST API.
-            raise RuntimeError(
+            raise JiraError(
                 f"Jira returned a response that is not JSON (Content-Type: {content_type}); "
                 "verify that JIRA_BASE_URL is the Jira site URL and that no proxy or login page intercepts API requests"
             ) from error
@@ -219,8 +227,69 @@ def _jira_error_detail(error: HTTPError) -> str | None:
     return text[:300] if text else None
 
 
-def fetch_jira_fields(connection: JiraConnection) -> list[Field]:
-    """Fetch and validate every field visible to the connection's account."""
+# Custom field types whose contexts hold select-list options.
+OPTION_FIELD_TYPES = frozenset(
+    f"com.atlassian.jira.plugin.system.customfieldtypes:{name}"
+    for name in ("select", "multiselect", "radiobuttons", "multicheckboxes", "cascadingselect")
+)
+PAGE_SIZE = 100
+
+
+def get_all_pages(connection: JiraConnection, path: str) -> list[Any]:
+    """Collect the values of every page of a paginated Jira endpoint (startAt/maxResults/isLast)."""
+    values: list[Any] = []
+    while True:
+        page = connection.get_json(f"{path}?{urlencode({'startAt': len(values), 'maxResults': PAGE_SIZE})}")
+        if not isinstance(page, dict) or not isinstance(page.get("values"), list):
+            raise JiraError(f"Jira returned an unexpected page for {path}: expected an object with a 'values' array")
+        values.extend(page["values"])
+        is_last = page.get("isLast")
+        if is_last is None:
+            total = page.get("total")
+            is_last = not isinstance(total, int) or len(values) >= total
+        # An empty page can never make progress, whatever isLast says.
+        if is_last or not page["values"]:
+            return values
+
+
+def fetch_field_contexts(connection: JiraConnection, field: Field) -> tuple[FieldContext, ...] | None:
+    """Fetch a custom field's contexts, with options for select-list fields.
+
+    Returns None when Jira reports the field has no context API (HTTP 404), so
+    that field is recorded as "not captured" rather than as having no contexts.
+    """
+    field_path = f"/rest/api/3/field/{quote(field.id, safe='')}/context"
+    try:
+        raw_contexts = get_all_pages(connection, field_path)
+    except JiraError as error:
+        if error.status == 404:
+            return None
+        if error.status == 403:
+            raise JiraError(f"{error}. Reading field contexts and options requires the Administer Jira global permission", 403) from error
+        raise
+    contexts = []
+    for index, raw_context in enumerate(raw_contexts):
+        options: list[FieldOption] = []
+        if field.schema_custom in OPTION_FIELD_TYPES and isinstance(raw_context, dict) and raw_context.get("id") not in (None, ""):
+            option_path = f"{field_path}/{quote(str(raw_context['id']), safe='')}/option"
+            for option_index, raw_option in enumerate(get_all_pages(connection, option_path)):
+                try:
+                    options.append(FieldOption.from_jira(raw_option))
+                except ValueError as error:
+                    raise JiraError(f"Jira returned an unexpected option at index {option_index} of {option_path}: {error}") from error
+        try:
+            contexts.append(FieldContext.from_jira(raw_context, options))
+        except ValueError as error:
+            raise JiraError(f"Jira returned an unexpected context at index {index} of {field_path}: {error}") from error
+    return tuple(contexts)
+
+
+def fetch_jira_fields(connection: JiraConnection, include_options: bool = False) -> list[Field]:
+    """Fetch and validate every field visible to the connection's account.
+
+    With include_options, also fetch each custom field's contexts and their
+    select-list options. That costs at least one extra request per custom field.
+    """
     payload = connection.get_json("/rest/api/3/field")
     if not isinstance(payload, list):
         raise RuntimeError(f"Jira returned an unexpected field payload: expected an array, got {json_type_name(payload)}")
@@ -230,9 +299,11 @@ def fetch_jira_fields(connection: JiraConnection) -> list[Field]:
             fields.append(Field.from_jira(item))
         except ValueError as error:
             raise RuntimeError(f"Jira returned an unexpected field entry at index {index}: {error}") from error
+    if include_options:
+        fields = [replace(field, contexts=fetch_field_contexts(connection, field)) if field.id.startswith("customfield_") else field for field in fields]
     return fields
 
 
-def fetch_jira_fields_from_environment() -> list[Field]:
+def fetch_jira_fields_from_environment(include_options: bool = False) -> list[Field]:
     """Fetch field metadata using Jira Cloud basic authentication from env vars."""
-    return fetch_jira_fields(JiraConnection.from_environment())
+    return fetch_jira_fields(JiraConnection.from_environment(), include_options=include_options)
