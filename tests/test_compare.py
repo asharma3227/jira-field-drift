@@ -1,6 +1,6 @@
 import pytest
 
-from jira_field_drift.compare import Severity, compare_fields
+from jira_field_drift.compare import Change, ChangeKind, Severity, compare_fields
 from jira_field_drift.models import Field
 
 
@@ -57,3 +57,18 @@ def test_describes_missing_schema_values() -> None:
     assert [change.message for change in changes] == ["type changed from unknown to string"]
     changes = compare_fields([Field(id="customfield_1", name="Tier", schema_type="string", schema_custom="textfield")], [Field(id="customfield_1", name="Tier", schema_type="string")])
     assert [change.message for change in changes] == ["custom type changed from textfield to none"]
+
+
+def test_changes_carry_kind_name_and_compared_values() -> None:
+    baseline = [field("customfield_1", "Tier", "option", "select"), field("customfield_2", "Legacy"), field("customfield_4", "Domain", "string", "textfield")]
+    current = [field("customfield_1", "Customer tier", "option", "radiobuttons"), field("customfield_3", "Risk", "number", "float"), field("customfield_4", "Domain", "number", "float")]
+
+    changes = compare_fields(baseline, current)
+
+    assert changes == [
+        Change(Severity.BREAKING, "customfield_2", "removed: Legacy", ChangeKind.FIELD_REMOVED, "Legacy", before="Legacy"),
+        Change(Severity.INFO, "customfield_3", "added: Risk", ChangeKind.FIELD_ADDED, "Risk", after="Risk"),
+        Change(Severity.BREAKING, "customfield_1", "custom type changed from select to radiobuttons", ChangeKind.CUSTOM_TYPE_CHANGED, "Customer tier", "select", "radiobuttons"),
+        Change(Severity.WARNING, "customfield_1", "renamed from Tier to Customer tier", ChangeKind.RENAMED, "Customer tier", "Tier", "Customer tier"),
+        Change(Severity.BREAKING, "customfield_4", "type changed from string to number", ChangeKind.TYPE_CHANGED, "Domain", "string", "number"),
+    ]

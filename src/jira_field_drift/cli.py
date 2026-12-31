@@ -5,10 +5,10 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections import Counter
 from pathlib import Path
 
 from .compare import Severity, compare_fields
+from .report import render_json, render_text
 from .snapshot import fetch_jira_fields_from_environment, read_snapshot, write_snapshot
 
 
@@ -52,13 +52,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 1
 
-    counts = Counter(change.severity for change in changes)
-    if args.format == "json":
-        print(json.dumps({"changes": [{"severity": item.severity, "field_id": item.field_id, "message": item.message} for item in changes]}, indent=2))
-    else:
-        for change in changes:
-            print(f"{change.severity.upper():<8} {change.field_id}: {change.message}")
-        print(f"Summary: {counts[Severity.BREAKING]} breaking, {counts[Severity.WARNING]} warning, {counts[Severity.INFO]} info")
+    print(render_json(changes) if args.format == "json" else render_text(changes))
     return 2 if any(change.severity in FAIL_ON[args.fail_on] for change in changes) else 0
 
 

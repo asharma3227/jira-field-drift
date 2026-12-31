@@ -81,12 +81,44 @@ def test_check_json_output_is_valid_json_with_every_change(capsys) -> None:
     payload = json.loads(capsys.readouterr().out)
 
     assert payload == {
+        "summary": {"breaking": 1, "warning": 1, "info": 1, "total": 3},
         "changes": [
-            {"severity": "info", "field_id": "customfield_10003", "message": "added: Risk score"},
-            {"severity": "breaking", "field_id": "customfield_10001", "message": "type changed from option to array"},
-            {"severity": "warning", "field_id": "customfield_10002", "message": "renamed from Data domain to Data product"},
-        ]
+            {
+                "severity": "info",
+                "field_id": "customfield_10003",
+                "message": "added: Risk score",
+                "kind": "field_added",
+                "field_name": "Risk score",
+                "before": None,
+                "after": "Risk score",
+            },
+            {
+                "severity": "breaking",
+                "field_id": "customfield_10001",
+                "message": "type changed from option to array",
+                "kind": "type_changed",
+                "field_name": "Customer tier",
+                "before": "option",
+                "after": "array",
+            },
+            {
+                "severity": "warning",
+                "field_id": "customfield_10002",
+                "message": "renamed from Data domain to Data product",
+                "kind": "renamed",
+                "field_name": "Data product",
+                "before": "Data domain",
+                "after": "Data product",
+            },
+        ],
     }
+
+
+def test_check_json_output_for_no_drift_has_zero_counts(capsys) -> None:
+    baseline = str(EXAMPLES / "baseline-fields.json")
+
+    assert main(["check", baseline, baseline, "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"summary": {"breaking": 0, "warning": 0, "info": 0, "total": 0}, "changes": []}
 
 
 def test_check_without_drift_exits_zero(capsys) -> None:

@@ -96,6 +96,27 @@ Use `--format json` to integrate with CI or an orchestration system:
 jira-field-drift check baseline.json current.json --format json
 ```
 
+The report contains per-severity counts and one entry per change. `kind` identifies the rule that matched, and `before`/`after` hold the compared values, so tools do not need to parse `message`:
+
+```json
+{
+  "summary": {"breaking": 1, "warning": 1, "info": 1, "total": 3},
+  "changes": [
+    {
+      "severity": "breaking",
+      "field_id": "customfield_10001",
+      "message": "type changed from option to array",
+      "kind": "type_changed",
+      "field_name": "Customer tier",
+      "before": "option",
+      "after": "array"
+    }
+  ]
+}
+```
+
+`kind` is one of `field_removed`, `field_added`, `type_changed`, `custom_type_changed` or `renamed`. `field_name` is the current name, or the last known name for a removed field.
+
 Run the test suite while contributing:
 
 ```bash
