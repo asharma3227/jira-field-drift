@@ -95,7 +95,7 @@ pytest
 ## Privacy and security
 
 - The CLI reads configuration from environment variables, never command-line arguments.
-- API tokens are never written to snapshots or output, and are only ever sent over HTTPS.
+- API tokens are never written to snapshots or output, and are only ever sent over HTTPS to `JIRA_BASE_URL`. Redirects are reported as errors rather than followed, so the token cannot be forwarded to another host.
 - Snapshot files are ignored by Git by default; only the synthetic examples are tracked.
 - A snapshot may contain internal field names. Review it before sharing or committing it.
 

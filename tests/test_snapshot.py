@@ -1,5 +1,9 @@
+import io
 import json
+from email.message import Message
 from pathlib import Path
+from urllib.request import BaseHandler, Request
+from urllib.response import addinfourl
 
 import pytest
 
@@ -93,7 +97,39 @@ def test_fetch_refuses_non_https_base_urls_before_sending_credentials(monkeypatc
     def fail_if_called(*args: object, **kwargs: object) -> None:
         raise AssertionError("no request may be sent to a non-https URL")
 
-    monkeypatch.setattr(snapshot, "urlopen", fail_if_called)
+    monkeypatch.setattr(snapshot, "_urlopen", fail_if_called)
 
     with pytest.raises(ValueError, match="JIRA_BASE_URL must be an https:// URL"):
         fetch_jira_fields_from_environment()
+
+
+class RedirectingJira(BaseHandler):
+    """Answers every HTTPS request with a redirect to another host."""
+
+    handler_order = 100  # run before the real HTTPSHandler so nothing leaves the machine
+
+    def __init__(self) -> None:
+        self.requests: list[Request] = []
+
+    def https_open(self, request: Request) -> addinfourl:
+        self.requests.append(request)
+        headers = Message()
+        headers["Location"] = "https://attacker.example/rest/api/3/field"
+        response = addinfourl(io.BytesIO(b""), headers, request.full_url, code=302)
+        response.msg = "Found"
+        return response
+
+
+def test_fetch_does_not_follow_redirects_with_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JIRA_BASE_URL", "https://your-site.atlassian.net")
+    monkeypatch.setenv("JIRA_EMAIL", "you@example.com")
+    monkeypatch.setenv("JIRA_API_TOKEN", "secret-token")
+    jira = RedirectingJira()
+    opener = snapshot._build_opener()
+    opener.add_handler(jira)
+    monkeypatch.setattr(snapshot, "_OPENER", opener)
+
+    with pytest.raises(RuntimeError, match="redirected the request to https://attacker.example/rest/api/3/field"):
+        fetch_jira_fields_from_environment()
+
+    assert [request.full_url for request in jira.requests] == ["https://your-site.atlassian.net/rest/api/3/field"]

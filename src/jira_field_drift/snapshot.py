@@ -7,10 +7,34 @@ import json
 import os
 from pathlib import Path
 from urllib.error import HTTPError, URLError
+from typing import Any
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, OpenerDirector, Request, build_opener
 
 from .models import Field, duplicate_field_ids, json_type_name
+
+
+class _RefuseRedirects(HTTPRedirectHandler):
+    """Turn redirects into errors instead of following them.
+
+    urllib copies every request header, including Authorization, onto the
+    redirected request whatever its host or scheme, so following a redirect
+    could hand the API token to another server or send it over plain HTTP.
+    """
+
+    def redirect_request(self, req: Request, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        return None
+
+
+def _build_opener() -> OpenerDirector:
+    return build_opener(_RefuseRedirects)
+
+
+_OPENER = _build_opener()
+
+
+def _urlopen(request: Request, timeout: float) -> Any:
+    return _OPENER.open(request, timeout=timeout)  # noqa: S310 - URL comes from explicit user configuration
 
 
 def write_snapshot(path: Path, fields: list[Field]) -> None:
@@ -70,9 +94,15 @@ def fetch_jira_fields_from_environment() -> list[Field]:
         headers={"Accept": "application/json", "Authorization": f"Basic {credentials}"},
     )
     try:
-        with urlopen(request, timeout=30) as response:  # noqa: S310 - URL comes from explicit user configuration
+        with _urlopen(request, timeout=30) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except HTTPError as error:
+        if 300 <= error.code < 400:
+            location = error.headers.get("Location") if error.headers else None
+            raise RuntimeError(
+                f"Jira redirected the request to {location or 'another URL'}; "
+                "set JIRA_BASE_URL to the site's canonical https:// URL (credentials are never sent to a redirect target)"
+            ) from error
         raise RuntimeError(f"Jira returned HTTP {error.code}; verify the site URL and API permissions") from error
     except URLError as error:
         raise RuntimeError("could not reach Jira; verify JIRA_BASE_URL and network access") from error
