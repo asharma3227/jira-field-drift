@@ -122,6 +122,12 @@ The report contains per-severity counts and one entry per change. `kind` identif
 }
 ```
 
+Use `--format markdown` for a table that reads well in a pull request comment or a CI job summary, with the most severe changes first. In GitHub Actions:
+
+```bash
+jira-field-drift check baseline.json current.json --format markdown >> "$GITHUB_STEP_SUMMARY"
+```
+
 `kind` is one of `field_removed`, `field_added`, `type_changed`, `item_type_changed`, `custom_type_changed`, `renamed`, `key_changed` or `lock_changed`. `field_name` is the current name, or the last known name for a removed field.
 
 Run the test suite while contributing:

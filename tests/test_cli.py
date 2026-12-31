@@ -157,3 +157,12 @@ def test_fail_on_ignores_informational_drift(tmp_path, capsys) -> None:
     current = write_snapshot_file(tmp_path / "current.json", [{"id": "customfield_2", "name": "New"}])
 
     assert main(["check", str(baseline), str(current), "--fail-on", "warning"]) == 0
+
+
+def test_check_markdown_output(capsys) -> None:
+    result = main(["check", str(EXAMPLES / "baseline-fields.json"), str(EXAMPLES / "current-fields.json"), "--format", "markdown"])
+    output = capsys.readouterr().out
+
+    assert result == 2
+    assert output.startswith("### Jira field drift: 1 breaking, 1 warning, 1 info\n")
+    assert "| **Breaking** | `customfield_10001` Customer tier | type changed from option to array |" in output

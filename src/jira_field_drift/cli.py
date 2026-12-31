@@ -8,9 +8,11 @@ import sys
 from pathlib import Path
 
 from .compare import Severity, compare_fields
-from .report import render_json, render_text
+from .report import render_json, render_markdown, render_text
 from .snapshot import fetch_jira_fields_from_environment, read_snapshot, write_snapshot
 
+
+RENDERERS = {"text": render_text, "json": render_json, "markdown": render_markdown}
 
 # Severities that fail the check for each --fail-on threshold.
 FAIL_ON = {
@@ -27,7 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
     check = commands.add_parser("check", help="Compare a baseline snapshot with a current snapshot.")
     check.add_argument("baseline", type=Path)
     check.add_argument("current", type=Path)
-    check.add_argument("--format", choices=("text", "json"), default="text")
+    check.add_argument("--format", choices=tuple(RENDERERS), default="text", help="Report format (default: text).")
     check.add_argument(
         "--fail-on",
         choices=tuple(FAIL_ON),
@@ -52,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 1
 
-    print(render_json(changes) if args.format == "json" else render_text(changes))
+    print(RENDERERS[args.format](changes))
     return 2 if any(change.severity in FAIL_ON[args.fail_on] for change in changes) else 0
 
 
