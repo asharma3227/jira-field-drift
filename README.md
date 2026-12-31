@@ -96,7 +96,7 @@ Rate-limited (`429`) and temporarily failing (`500`, `502`, `503`, `504`) reques
 
 The command calls Jira Cloud's `GET /rest/api/3/field` endpoint and persists only these fields: ID, name, schema type, array item type, custom type, custom ID, key, and lock state; with `--include-options` it adds context IDs and names, and option IDs, values, disabled flags and parent option IDs. Jira returns fields visible to the authenticated user; use a consistent service account for meaningful comparisons. See the [Atlassian API documentation](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-fields/).
 
-Snapshots are written in format version 2. Version 1 snapshots written by jira-field-drift 0.1 can still be used as a baseline. In version 2 a field may also carry a `contexts` array holding each context's ID and name and its options' ID, value, disabled flag and parent option ID, as in the files under `examples/`. A field without `contexts` was captured without context data.
+Snapshots are written in format version 2. Version 1 snapshots, written by earlier versions of jira-field-drift, can still be used as a baseline. In version 2 a field may also carry a `contexts` array holding each context's ID and name and its options' ID, value, disabled flag and parent option ID, as in the files under `examples/`. A field without `contexts` was captured without context data.
 
 ## Compare snapshots
 
@@ -167,7 +167,7 @@ Use `--format json` to integrate with CI or an orchestration system:
 jira-field-drift check baseline.json current.json --format json
 ```
 
-The report contains per-severity counts and one entry per change; changes suppressed by `--accept` are listed separately under `accepted` and counted in `summary.accepted`. `kind` identifies the rule that matched, and `before`/`after` hold the compared values, so tools do not need to parse `message`:
+The report contains per-severity counts and one entry per change; changes suppressed by `--accept` are listed separately under `accepted` and counted in `summary.accepted`. `kind` identifies the rule that matched, and `before`/`after` hold the compared values, so tools do not need to parse `message`. For the examples, the report starts like this (abridged to two of the seven changes):
 
 ```json
 {
@@ -208,7 +208,9 @@ Use `--format markdown` for a table that reads well in a pull request comment or
 jira-field-drift check baseline.json current.json --format markdown >> "$GITHUB_STEP_SUMMARY"
 ```
 
-Run the test suite while contributing:
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Run the test suite with:
 
 ```bash
 pytest
@@ -218,7 +220,7 @@ pytest
 
 - The CLI reads configuration from environment variables, never command-line arguments.
 - API tokens are never written to snapshots or output, and are only ever sent over HTTPS to `JIRA_BASE_URL`. Redirects are reported as errors rather than followed, so the token cannot be forwarded to another host.
-- Snapshot files are ignored by Git by default; only the synthetic examples are tracked.
+- Snapshot files named `jira-fields*.json`, as in the commands above, are ignored by Git by default; only the synthetic examples are tracked. Use that naming (or add your own pattern to `.gitignore`) for real snapshots.
 - A snapshot may contain internal field names. Review it before sharing or committing it.
 - `check --live` keeps Jira's current configuration in memory, so only the reviewed baseline needs to be stored.
 
