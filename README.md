@@ -8,9 +8,14 @@ Jira administrators can rename, remove, or change the type of a custom field. Th
 
 - removed fields — **breaking**
 - field type changes — **breaking**
+- array item type changes, such as a multi-select of options becoming a list of strings — **breaking**
 - custom type changes — **breaking**
 - field renames — warning
+- field key changes — warning
 - new fields — informational
+- lock state changes (a field becoming managed by Jira or an app, or being released) — informational
+
+Array item type, key and lock state are only compared when both snapshots recorded them, so a snapshot taken by an older release does not produce false drift.
 
 It reads field metadata only. It never fetches Jira issues, comments, attachments, or user data.
 
@@ -73,7 +78,9 @@ jira-field-drift snapshot --output jira-fields-baseline.json
 
 Rate-limited (`429`) and temporarily failing (`500`, `502`, `503`, `504`) requests are retried up to three times. The CLI waits for the `Retry-After` header when Jira sends one, and otherwise backs off for 1, 2 and 4 seconds; if Jira asks for a wait longer than 60 seconds the command stops with an error instead.
 
-The command calls Jira Cloud's `GET /rest/api/3/field` endpoint and persists only these fields: ID, name, schema type, custom type, custom ID, key, and lock state. Jira returns fields visible to the authenticated user; use a consistent service account for meaningful comparisons. See the [Atlassian API documentation](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-fields/).
+The command calls Jira Cloud's `GET /rest/api/3/field` endpoint and persists only these fields: ID, name, schema type, array item type, custom type, custom ID, key, and lock state. Jira returns fields visible to the authenticated user; use a consistent service account for meaningful comparisons. See the [Atlassian API documentation](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-fields/).
+
+Snapshots are written in format version 2. Version 1 snapshots written by jira-field-drift 0.1 can still be used as a baseline.
 
 ## Compare snapshots
 
@@ -115,7 +122,7 @@ The report contains per-severity counts and one entry per change. `kind` identif
 }
 ```
 
-`kind` is one of `field_removed`, `field_added`, `type_changed`, `custom_type_changed` or `renamed`. `field_name` is the current name, or the last known name for a removed field.
+`kind` is one of `field_removed`, `field_added`, `type_changed`, `item_type_changed`, `custom_type_changed`, `renamed`, `key_changed` or `lock_changed`. `field_name` is the current name, or the last known name for a removed field.
 
 Run the test suite while contributing:
 

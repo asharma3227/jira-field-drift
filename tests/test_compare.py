@@ -72,3 +72,48 @@ def test_changes_carry_kind_name_and_compared_values() -> None:
         Change(Severity.WARNING, "customfield_1", "renamed from Tier to Customer tier", ChangeKind.RENAMED, "Customer tier", "Tier", "Customer tier"),
         Change(Severity.BREAKING, "customfield_4", "type changed from string to number", ChangeKind.TYPE_CHANGED, "Domain", "string", "number"),
     ]
+
+
+def test_reports_array_item_type_changes_as_breaking() -> None:
+    baseline = [Field(id="customfield_1", name="Teams", schema_type="array", schema_custom="multiselect", schema_items="option")]
+    current = [Field(id="customfield_1", name="Teams", schema_type="array", schema_custom="labels", schema_items="string")]
+
+    changes = compare_fields(baseline, current)
+
+    assert changes == [
+        Change(Severity.BREAKING, "customfield_1", "array item type changed from option to string", ChangeKind.ITEM_TYPE_CHANGED, "Teams", "option", "string"),
+    ]
+
+
+def test_ignores_item_type_recorded_on_only_one_side() -> None:
+    """A version 1 snapshot has no item types; that alone must not look like drift."""
+    baseline = [Field(id="customfield_1", name="Teams", schema_type="array", schema_custom="multiselect")]
+    current = [Field(id="customfield_1", name="Teams", schema_type="array", schema_custom="multiselect", schema_items="option")]
+
+    assert compare_fields(baseline, current) == []
+
+
+def test_reports_key_changes_as_warnings() -> None:
+    changes = compare_fields([Field(id="customfield_1", name="Tier", key="customfield_1")], [Field(id="customfield_1", name="Tier", key="tier")])
+
+    assert changes == [Change(Severity.WARNING, "customfield_1", "key changed from customfield_1 to tier", ChangeKind.KEY_CHANGED, "Tier", "customfield_1", "tier")]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "message"),
+    [
+        (False, True, "locked: Jira or an app now manages this field"),
+        (True, False, "unlocked: administrators can now edit this field"),
+    ],
+)
+def test_reports_lock_state_changes_as_informational(before: bool, after: bool, message: str) -> None:
+    changes = compare_fields([Field(id="customfield_1", name="Tier", is_locked=before)], [Field(id="customfield_1", name="Tier", is_locked=after)])
+
+    assert changes == [Change(Severity.INFO, "customfield_1", message, ChangeKind.LOCK_CHANGED, "Tier", before, after)]
+
+
+def test_ignores_key_and_lock_state_missing_on_one_side() -> None:
+    baseline = [Field(id="customfield_1", name="Tier")]
+    current = [Field(id="customfield_1", name="Tier", key="customfield_1", is_locked=True)]
+
+    assert compare_fields(baseline, current) == []

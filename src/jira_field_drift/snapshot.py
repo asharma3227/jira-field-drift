@@ -50,14 +50,20 @@ MAX_ATTEMPTS = 4
 MAX_RETRY_DELAY_SECONDS = 60.0
 
 
+# Version 2 added schema_items. Bumping the version makes older releases, which
+# reject unknown keys, report an unsupported snapshot instead of failing oddly.
+SNAPSHOT_VERSION = 2
+SUPPORTED_SNAPSHOT_VERSIONS = (1, 2)
+
+
 def write_snapshot(path: Path, fields: list[Field]) -> None:
     """Write deterministic, minimal field metadata to a JSON file."""
-    payload = {"version": 1, "fields": [field.to_dict() for field in sorted(fields, key=lambda item: item.id)]}
+    payload = {"version": SNAPSHOT_VERSION, "fields": [field.to_dict() for field in sorted(fields, key=lambda item: item.id)]}
     path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def read_snapshot(path: Path) -> list[Field]:
-    """Read a version-1 snapshot, rejecting malformed data early.
+    """Read a version 1 or 2 snapshot, rejecting malformed data early.
 
     Every problem is reported as a ValueError that names the file, so callers
     can show a single actionable message instead of a traceback.
@@ -71,10 +77,11 @@ def read_snapshot(path: Path) -> list[Field]:
     if not isinstance(payload, dict):
         raise ValueError(f"{path} is not a jira-field-drift snapshot: expected a JSON object, got {json_type_name(payload)}")
     version = payload.get("version")
-    if version != 1 or isinstance(version, bool):
-        raise ValueError(f"{path} is not a jira-field-drift version 1 snapshot (version: {json.dumps(version)})")
+    if isinstance(version, bool) or version not in SUPPORTED_SNAPSHOT_VERSIONS:
+        supported = ", ".join(str(item) for item in SUPPORTED_SNAPSHOT_VERSIONS)
+        raise ValueError(f"{path} is not a supported jira-field-drift snapshot (version: {json.dumps(version)}; supported: {supported})")
     if not isinstance(payload.get("fields"), list):
-        raise ValueError(f"{path} is not a jira-field-drift version 1 snapshot: 'fields' must be an array")
+        raise ValueError(f"{path} is not a valid jira-field-drift snapshot: 'fields' must be an array")
 
     fields = []
     for index, item in enumerate(payload["fields"]):

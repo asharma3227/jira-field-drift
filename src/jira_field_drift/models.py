@@ -28,6 +28,7 @@ _OPTIONAL_TYPES: dict[str, tuple[type, str]] = {
     "schema_type": (str, "a string"),
     "schema_custom": (str, "a string"),
     "schema_custom_id": (int, "an integer"),
+    "schema_items": (str, "a string"),
     "key": (str, "a string"),
     "is_locked": (bool, "a boolean"),
 }
@@ -44,6 +45,8 @@ class Field:
     schema_custom_id: int | None = None
     key: str | None = None
     is_locked: bool | None = None
+    # Element type of array fields (schema.items), e.g. "option" for a multi-select.
+    schema_items: str | None = None
 
     @classmethod
     def from_jira(cls, raw: Any) -> "Field":
@@ -68,6 +71,7 @@ class Field:
                 "schema_custom_id": schema.get("customId"),
                 "key": raw.get("key"),
                 "is_locked": raw.get("isLocked"),
+                "schema_items": schema.get("items"),
             }
         )
 

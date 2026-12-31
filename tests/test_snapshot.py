@@ -32,9 +32,10 @@ def write_json(path: Path, payload: object) -> Path:
     [
         ([], "expected a JSON object, got array"),
         (None, "expected a JSON object, got null"),
-        ({"fields": []}, "version 1 snapshot (version: null)"),
-        ({"version": 2, "fields": []}, "version 1 snapshot (version: 2)"),
-        ({"version": True, "fields": []}, "version 1 snapshot (version: true)"),
+        ({"fields": []}, "is not a supported jira-field-drift snapshot (version: null; supported: 1, 2)"),
+        ({"version": 3, "fields": []}, "is not a supported jira-field-drift snapshot (version: 3; supported: 1, 2)"),
+        ({"version": True, "fields": []}, "(version: true; supported: 1, 2)"),
+        ({"version": "2", "fields": []}, '(version: "2"; supported: 1, 2)'),
         ({"version": 1}, "'fields' must be an array"),
         ({"version": 1, "fields": {"id": "customfield_1"}}, "'fields' must be an array"),
         ({"version": 1, "fields": ["customfield_1"]}, "fields[0]: expected an object, got string"),
@@ -48,6 +49,7 @@ def write_json(path: Path, payload: object) -> Path:
         ({"version": 1, "fields": [{**VALID_FIELD, "schema_custom_id": True}]}, "fields[0]: 'schema_custom_id' must be an integer or null, got boolean"),
         ({"version": 1, "fields": [{**VALID_FIELD, "schema_type": ["option"]}]}, "fields[0]: 'schema_type' must be a string or null, got array"),
         ({"version": 1, "fields": [{**VALID_FIELD, "key": {"value": "x"}}]}, "fields[0]: 'key' must be a string or null, got object"),
+        ({"version": 2, "fields": [{**VALID_FIELD, "schema_items": 1}]}, "fields[0]: 'schema_items' must be a string or null, got number"),
     ],
 )
 def test_read_snapshot_rejects_malformed_structure(tmp_path: Path, payload: object, expected: str) -> None:
@@ -179,6 +181,7 @@ JIRA_FIELDS = [
         "clauseNames": ["cf[10001]", "Customer tier"],
     },
     {"id": "issuekey", "key": "issuekey", "name": "Key", "custom": False},
+    {"id": "labels", "key": "labels", "name": "Labels", "custom": False, "schema": {"type": "array", "items": "string", "system": "labels"}},
 ]
 
 
@@ -193,6 +196,7 @@ def test_field_from_jira_keeps_only_the_minimal_metadata() -> None:
         is_locked=False,
     )
     assert Field.from_jira(JIRA_FIELDS[1]) == Field(id="issuekey", name="Key", key="issuekey")
+    assert Field.from_jira(JIRA_FIELDS[2]) == Field(id="labels", name="Labels", schema_type="array", key="labels", schema_items="string")
 
 
 def test_write_snapshot_is_sorted_deterministic_and_round_trips(tmp_path: Path) -> None:
@@ -206,7 +210,7 @@ def test_write_snapshot_is_sorted_deterministic_and_round_trips(tmp_path: Path) 
     assert text == second.read_text(encoding="utf-8")
     assert text.endswith("}\n")
     payload = json.loads(text)
-    assert payload["version"] == 1
+    assert payload["version"] == 2
     assert [entry["id"] for entry in payload["fields"]] == ["customfield_10001", "issuekey", "summary"]
     assert read_snapshot(first) == sorted(fields, key=lambda field: field.id)
 
@@ -237,7 +241,7 @@ def test_fetch_sends_basic_auth_to_the_field_endpoint(monkeypatch: pytest.Monkey
 
     fields = fetch_jira_fields_from_environment()
 
-    assert [field.id for field in fields] == ["customfield_10001", "issuekey"]
+    assert [field.id for field in fields] == ["customfield_10001", "issuekey", "labels"]
     (request,) = fake_jira.requests
     assert request.full_url == "https://your-site.atlassian.net/rest/api/3/field"
     assert request.get_method() == "GET"
@@ -319,7 +323,7 @@ def test_fetch_retries_transient_failures_with_exponential_backoff(fake_jira, co
 
     fields = fetch_jira_fields_from_environment()
 
-    assert len(fields) == 2
+    assert len(fields) == 3
     assert len(fake_jira.requests) == 3
     assert fake_jira.sleeps == [1.0, 2.0]
 
@@ -373,3 +377,10 @@ def test_parse_retry_after_accepts_seconds_and_http_dates() -> None:
     assert 25.0 <= parse_retry_after(in_thirty_seconds) <= 30.0
     assert parse_retry_after("Wed, 21 Oct 2015 07:28:00 GMT") == 0.0
     assert 0.0 < parse_retry_after(format_datetime(datetime.now(timezone.utc) + timedelta(seconds=30)).replace("+0000", "-0000")) <= 30.0
+
+
+def test_read_snapshot_still_reads_version_1_files_without_item_types() -> None:
+    fields = read_snapshot(Path(__file__).parents[1] / "examples" / "baseline-fields.json")
+
+    assert [field.id for field in fields] == ["customfield_10001", "customfield_10002"]
+    assert all(field.schema_items is None for field in fields)
