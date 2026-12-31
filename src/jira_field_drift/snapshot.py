@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from .models import Field, duplicate_field_ids, json_type_name
@@ -58,6 +59,10 @@ def fetch_jira_fields_from_environment() -> list[Field]:
     missing = [name for name, value in (("JIRA_BASE_URL", base_url), ("JIRA_EMAIL", email), ("JIRA_API_TOKEN", token)) if not value]
     if missing:
         raise ValueError(f"missing required environment variable(s): {', '.join(missing)}")
+    url = urlsplit(base_url)
+    if url.scheme.lower() != "https" or not url.netloc:
+        # Basic authentication sends the API token with every request; never allow it over plain HTTP.
+        raise ValueError("JIRA_BASE_URL must be an https:// URL such as https://your-site.atlassian.net")
 
     credentials = base64.b64encode(f"{email}:{token}".encode("utf-8")).decode("ascii")
     request = Request(

@@ -3,7 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from jira_field_drift.snapshot import read_snapshot
+from jira_field_drift import snapshot
+from jira_field_drift.snapshot import fetch_jira_fields_from_environment, read_snapshot
 
 
 VALID_FIELD = {"id": "customfield_1", "name": "Tier"}
@@ -81,3 +82,18 @@ def test_read_snapshot_rejects_duplicate_field_ids(tmp_path: Path) -> None:
         read_snapshot(path)
 
     assert str(error.value) == f"{path}: duplicate field id(s): customfield_1"
+
+
+@pytest.mark.parametrize("base_url", ["http://your-site.atlassian.net", "HTTP://your-site.atlassian.net", "your-site.atlassian.net", "https://", "ftp://your-site.atlassian.net"])
+def test_fetch_refuses_non_https_base_urls_before_sending_credentials(monkeypatch: pytest.MonkeyPatch, base_url: str) -> None:
+    monkeypatch.setenv("JIRA_BASE_URL", base_url)
+    monkeypatch.setenv("JIRA_EMAIL", "you@example.com")
+    monkeypatch.setenv("JIRA_API_TOKEN", "secret-token")
+
+    def fail_if_called(*args: object, **kwargs: object) -> None:
+        raise AssertionError("no request may be sent to a non-https URL")
+
+    monkeypatch.setattr(snapshot, "urlopen", fail_if_called)
+
+    with pytest.raises(ValueError, match="JIRA_BASE_URL must be an https:// URL"):
+        fetch_jira_fields_from_environment()

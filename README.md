@@ -69,6 +69,8 @@ echo
 jira-field-drift snapshot --output jira-fields-baseline.json
 ```
 
+`JIRA_BASE_URL` must start with `https://`; the CLI refuses plain HTTP because the API token is sent with every request.
+
 The command calls Jira Cloud's `GET /rest/api/3/field` endpoint and persists only these fields: ID, name, schema type, custom type, custom ID, key, and lock state. Jira returns fields visible to the authenticated user; use a consistent service account for meaningful comparisons. See the [Atlassian API documentation](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-fields/).
 
 ## Compare snapshots
@@ -93,7 +95,7 @@ pytest
 ## Privacy and security
 
 - The CLI reads configuration from environment variables, never command-line arguments.
-- API tokens are never written to snapshots or output.
+- API tokens are never written to snapshots or output, and are only ever sent over HTTPS.
 - Snapshot files are ignored by Git by default; only the synthetic examples are tracked.
 - A snapshot may contain internal field names. Review it before sharing or committing it.
 
