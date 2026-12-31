@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from .models import Field
+from .models import Field, json_type_name
 
 
 def write_snapshot(path: Path, fields: list[Field]) -> None:
@@ -19,11 +19,32 @@ def write_snapshot(path: Path, fields: list[Field]) -> None:
 
 
 def read_snapshot(path: Path) -> list[Field]:
-    """Read a version-1 snapshot, rejecting malformed data early."""
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    if payload.get("version") != 1 or not isinstance(payload.get("fields"), list):
-        raise ValueError(f"{path} is not a jira-field-drift version 1 snapshot")
-    return [Field.from_snapshot(item) for item in payload["fields"]]
+    """Read a version-1 snapshot, rejecting malformed data early.
+
+    Every problem is reported as a ValueError that names the file, so callers
+    can show a single actionable message instead of a traceback.
+    """
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{path}: snapshot is not valid UTF-8 text") from error
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{path}: snapshot is not valid JSON ({error})") from error
+    if not isinstance(payload, dict):
+        raise ValueError(f"{path} is not a jira-field-drift snapshot: expected a JSON object, got {json_type_name(payload)}")
+    version = payload.get("version")
+    if version != 1 or isinstance(version, bool):
+        raise ValueError(f"{path} is not a jira-field-drift version 1 snapshot (version: {json.dumps(version)})")
+    if not isinstance(payload.get("fields"), list):
+        raise ValueError(f"{path} is not a jira-field-drift version 1 snapshot: 'fields' must be an array")
+
+    fields = []
+    for index, item in enumerate(payload["fields"]):
+        try:
+            fields.append(Field.from_snapshot(item))
+        except ValueError as error:
+            raise ValueError(f"{path}: fields[{index}]: {error}") from error
+    return fields
 
 
 def fetch_jira_fields_from_environment() -> list[Field]:

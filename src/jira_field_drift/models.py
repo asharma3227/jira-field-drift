@@ -3,7 +3,33 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from dataclasses import fields as dataclass_fields
 from typing import Any
+
+
+def json_type_name(value: Any) -> str:
+    """Name a value decoded by json.loads using JSON's own type names."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, list):
+        return "array"
+    return "object"
+
+
+# Optional snapshot keys and the JSON type each must have when it is not null.
+_OPTIONAL_TYPES: dict[str, tuple[type, str]] = {
+    "schema_type": (str, "a string"),
+    "schema_custom": (str, "a string"),
+    "schema_custom_id": (int, "an integer"),
+    "key": (str, "a string"),
+    "is_locked": (bool, "a boolean"),
+}
 
 
 @dataclass(frozen=True)
@@ -32,7 +58,24 @@ class Field:
         )
 
     @classmethod
-    def from_snapshot(cls, raw: dict[str, Any]) -> "Field":
+    def from_snapshot(cls, raw: Any) -> "Field":
+        """Build a field from a snapshot entry, raising ValueError if it is malformed."""
+        if not isinstance(raw, dict):
+            raise ValueError(f"expected an object, got {json_type_name(raw)}")
+        unknown = sorted(set(raw) - {item.name for item in dataclass_fields(cls)})
+        if unknown:
+            raise ValueError(f"unknown key(s): {', '.join(unknown)}")
+        if not isinstance(raw.get("id"), str) or not raw["id"]:
+            raise ValueError("'id' must be a non-empty string")
+        if not isinstance(raw.get("name"), str):
+            raise ValueError("'name' must be a string")
+        for key, (expected, description) in _OPTIONAL_TYPES.items():
+            value = raw.get(key)
+            if value is None:
+                continue
+            # bool is a subclass of int, so reject it explicitly for integer keys.
+            if not isinstance(value, expected) or (expected is int and isinstance(value, bool)):
+                raise ValueError(f"'{key}' must be {description} or null, got {json_type_name(value)}")
         return cls(**raw)
 
     def to_dict(self) -> dict[str, Any]:

@@ -1,0 +1,73 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from jira_field_drift.snapshot import read_snapshot
+
+
+VALID_FIELD = {"id": "customfield_1", "name": "Tier"}
+
+
+def write_json(path: Path, payload: object) -> Path:
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ([], "expected a JSON object, got array"),
+        (None, "expected a JSON object, got null"),
+        ({"fields": []}, "version 1 snapshot (version: null)"),
+        ({"version": 2, "fields": []}, "version 1 snapshot (version: 2)"),
+        ({"version": True, "fields": []}, "version 1 snapshot (version: true)"),
+        ({"version": 1}, "'fields' must be an array"),
+        ({"version": 1, "fields": {"id": "customfield_1"}}, "'fields' must be an array"),
+        ({"version": 1, "fields": ["customfield_1"]}, "fields[0]: expected an object, got string"),
+        ({"version": 1, "fields": [10001]}, "fields[0]: expected an object, got number"),
+        ({"version": 1, "fields": [VALID_FIELD, {"name": "No id"}]}, "fields[1]: 'id' must be a non-empty string"),
+        ({"version": 1, "fields": [{"id": "", "name": "Empty id"}]}, "fields[0]: 'id' must be a non-empty string"),
+        ({"version": 1, "fields": [{"id": 10001, "name": "Numeric id"}]}, "fields[0]: 'id' must be a non-empty string"),
+        ({"version": 1, "fields": [{"id": "customfield_1"}]}, "fields[0]: 'name' must be a string"),
+        ({"version": 1, "fields": [{**VALID_FIELD, "description": "x", "colour": "red"}]}, "fields[0]: unknown key(s): colour, description"),
+        ({"version": 1, "fields": [{**VALID_FIELD, "is_locked": "no"}]}, "fields[0]: 'is_locked' must be a boolean or null, got string"),
+        ({"version": 1, "fields": [{**VALID_FIELD, "schema_custom_id": True}]}, "fields[0]: 'schema_custom_id' must be an integer or null, got boolean"),
+        ({"version": 1, "fields": [{**VALID_FIELD, "schema_type": ["option"]}]}, "fields[0]: 'schema_type' must be a string or null, got array"),
+        ({"version": 1, "fields": [{**VALID_FIELD, "key": {"value": "x"}}]}, "fields[0]: 'key' must be a string or null, got object"),
+    ],
+)
+def test_read_snapshot_rejects_malformed_structure(tmp_path: Path, payload: object, expected: str) -> None:
+    path = write_json(tmp_path / "snapshot.json", payload)
+
+    with pytest.raises(ValueError) as error:
+        read_snapshot(path)
+
+    assert str(path) in str(error.value)
+    assert expected in str(error.value)
+
+
+def test_read_snapshot_rejects_invalid_json(tmp_path: Path) -> None:
+    path = tmp_path / "snapshot.json"
+    path.write_text('{"version": 1, "fields": [', encoding="utf-8")
+
+    with pytest.raises(ValueError, match="snapshot is not valid JSON") as error:
+        read_snapshot(path)
+    assert str(path) in str(error.value)
+
+
+def test_read_snapshot_rejects_non_utf8_files(tmp_path: Path) -> None:
+    path = tmp_path / "snapshot.json"
+    path.write_bytes(b"\xff\xfe\x00{")
+
+    with pytest.raises(ValueError, match="not valid UTF-8") as error:
+        read_snapshot(path)
+    assert str(path) in str(error.value)
+
+
+def test_read_snapshot_accepts_minimal_and_null_optional_values(tmp_path: Path) -> None:
+    path = write_json(tmp_path / "snapshot.json", {"version": 1, "fields": [VALID_FIELD, {"id": "customfield_2", "name": "", "schema_type": None, "is_locked": None}]})
+
+    fields = read_snapshot(path)
+
+    assert [(field.id, field.name, field.schema_type) for field in fields] == [("customfield_1", "Tier", None), ("customfield_2", "", None)]
