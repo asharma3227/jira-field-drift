@@ -26,6 +26,8 @@ def change_to_dict(change: Change) -> dict[str, Any]:
         "field_name": change.field_name,
         "before": change.before,
         "after": change.after,
+        "context_id": change.context_id,
+        "option_id": change.option_id,
     }
 
 

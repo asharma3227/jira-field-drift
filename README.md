@@ -10,12 +10,16 @@ Jira administrators can rename, remove, or change the type of a custom field. Th
 - field type changes — **breaking**
 - array item type changes, such as a multi-select of options becoming a list of strings — **breaking**
 - custom type changes — **breaking**
+- removed select-list options — **breaking**
+- removed field contexts — **breaking**
 - field renames — warning
 - field key changes — warning
+- renamed or disabled select-list options — warning
 - new fields — informational
 - lock state changes (a field becoming managed by Jira or an app, or being released) — informational
+- new or re-enabled options, and new or renamed contexts — informational
 
-Array item type, key and lock state are only compared when both snapshots recorded them, so a snapshot taken by an older release does not produce false drift.
+Array item type, key, lock state, contexts and options are only compared when both snapshots recorded them, so a snapshot taken by an older release, or without contexts, does not produce false drift. Contexts and options are matched by their Jira IDs, so a renamed option is reported as a rename rather than as a removal plus an addition. Child options of cascading selects are shown with their parent, for example `EMEA / France`.
 
 It reads field metadata only. It never fetches Jira issues, comments, attachments, or user data.
 
@@ -43,7 +47,11 @@ Expected result:
 INFO     customfield_10003: added: Risk score
 BREAKING customfield_10001: type changed from option to array
 WARNING  customfield_10002: renamed from Data domain to Data product
-Summary: 1 breaking, 1 warning, 1 info
+BREAKING customfield_10002: option removed: Legacy (context: Default Configuration Scheme for Data domain)
+INFO     customfield_10002: option added: Support (context: Default Configuration Scheme for Data domain)
+WARNING  customfield_10002: option renamed from Sales to Sales and Marketing (context: Default Configuration Scheme for Data domain)
+WARNING  customfield_10002: option disabled: Operations (context: Default Configuration Scheme for Data domain)
+Summary: 2 breaking, 3 warning, 2 info
 ```
 
 The command returns exit code `2` when breaking drift is detected. This is deliberate: a CI job can fail before an incompatible Jira schema reaches a warehouse or dashboard.
@@ -80,7 +88,7 @@ Rate-limited (`429`) and temporarily failing (`500`, `502`, `503`, `504`) reques
 
 The command calls Jira Cloud's `GET /rest/api/3/field` endpoint and persists only these fields: ID, name, schema type, array item type, custom type, custom ID, key, and lock state. Jira returns fields visible to the authenticated user; use a consistent service account for meaningful comparisons. See the [Atlassian API documentation](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-fields/).
 
-Snapshots are written in format version 2. Version 1 snapshots written by jira-field-drift 0.1 can still be used as a baseline.
+Snapshots are written in format version 2. Version 1 snapshots written by jira-field-drift 0.1 can still be used as a baseline. In version 2 a field may also carry a `contexts` array holding each context's ID and name and its options' ID, value, disabled flag and parent option ID, as in the files under `examples/`. A field without `contexts` was captured without context data.
 
 ## Compare snapshots
 
@@ -107,7 +115,7 @@ The report contains per-severity counts and one entry per change. `kind` identif
 
 ```json
 {
-  "summary": {"breaking": 1, "warning": 1, "info": 1, "total": 3},
+  "summary": {"breaking": 2, "warning": 3, "info": 2, "total": 7},
   "changes": [
     {
       "severity": "breaking",
@@ -116,19 +124,32 @@ The report contains per-severity counts and one entry per change. `kind` identif
       "kind": "type_changed",
       "field_name": "Customer tier",
       "before": "option",
-      "after": "array"
+      "after": "array",
+      "context_id": null,
+      "option_id": null
+    },
+    {
+      "severity": "breaking",
+      "field_id": "customfield_10002",
+      "message": "option removed: Legacy (context: Default Configuration Scheme for Data domain)",
+      "kind": "option_removed",
+      "field_name": "Data product",
+      "before": "Legacy",
+      "after": null,
+      "context_id": "10201",
+      "option_id": "10112"
     }
   ]
 }
 ```
+
+`kind` is one of `field_removed`, `field_added`, `type_changed`, `item_type_changed`, `custom_type_changed`, `renamed`, `key_changed`, `lock_changed`, `context_removed`, `context_added`, `context_renamed`, `option_removed`, `option_added`, `option_renamed`, `option_disabled` or `option_enabled`. `field_name` is the current name, or the last known name for a removed field. `context_id` and `option_id` identify the context and option for context and option changes and are `null` otherwise.
 
 Use `--format markdown` for a table that reads well in a pull request comment or a CI job summary, with the most severe changes first. In GitHub Actions:
 
 ```bash
 jira-field-drift check baseline.json current.json --format markdown >> "$GITHUB_STEP_SUMMARY"
 ```
-
-`kind` is one of `field_removed`, `field_added`, `type_changed`, `item_type_changed`, `custom_type_changed`, `renamed`, `key_changed` or `lock_changed`. `field_name` is the current name, or the last known name for a removed field.
 
 Run the test suite while contributing:
 
@@ -143,9 +164,9 @@ pytest
 - Snapshot files are ignored by Git by default; only the synthetic examples are tracked.
 - A snapshot may contain internal field names. Review it before sharing or committing it.
 
-## First release scope
+## Scope
 
-Version 0.1 intentionally focuses on field-level schema drift. It does not yet inspect field contexts, screen mappings, option values, or issue data.
+jira-field-drift inspects field-level metadata and, when a snapshot includes them, custom field contexts and their select-list options. It does not inspect which projects or issue types a context applies to, screen mappings, or issue data.
 
 ## License
 

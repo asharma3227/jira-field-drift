@@ -1,32 +1,100 @@
 {
   "fields": [
     {
+      "contexts": [
+        {
+          "id": "10200",
+          "name": "Default Configuration Scheme for Customer tier",
+          "options": [
+            {
+              "disabled": false,
+              "id": "10100",
+              "parent_id": null,
+              "value": "Gold"
+            },
+            {
+              "disabled": false,
+              "id": "10101",
+              "parent_id": null,
+              "value": "Silver"
+            },
+            {
+              "disabled": false,
+              "id": "10102",
+              "parent_id": null,
+              "value": "Bronze"
+            }
+          ]
+        }
+      ],
       "id": "customfield_10001",
       "is_locked": false,
       "key": "customfield_10001",
       "name": "Customer tier",
       "schema_custom": "com.atlassian.jira.plugin.system.customfieldtypes:multiselect",
       "schema_custom_id": 10001,
+      "schema_items": "option",
       "schema_type": "array"
     },
     {
+      "contexts": [
+        {
+          "id": "10201",
+          "name": "Default Configuration Scheme for Data domain",
+          "options": [
+            {
+              "disabled": false,
+              "id": "10110",
+              "parent_id": null,
+              "value": "Finance"
+            },
+            {
+              "disabled": false,
+              "id": "10111",
+              "parent_id": null,
+              "value": "Sales and Marketing"
+            },
+            {
+              "disabled": true,
+              "id": "10113",
+              "parent_id": null,
+              "value": "Operations"
+            },
+            {
+              "disabled": false,
+              "id": "10114",
+              "parent_id": null,
+              "value": "Support"
+            }
+          ]
+        }
+      ],
       "id": "customfield_10002",
       "is_locked": false,
       "key": "customfield_10002",
       "name": "Data product",
       "schema_custom": "com.atlassian.jira.plugin.system.customfieldtypes:select",
       "schema_custom_id": 10002,
+      "schema_items": null,
       "schema_type": "option"
     },
     {
+      "contexts": [
+        {
+          "id": "10202",
+          "name": "Default Configuration Scheme for Risk score",
+          "options": []
+        }
+      ],
       "id": "customfield_10003",
       "is_locked": false,
       "key": "customfield_10003",
       "name": "Risk score",
       "schema_custom": "com.atlassian.jira.plugin.system.customfieldtypes:float",
       "schema_custom_id": 10003,
+      "schema_items": null,
       "schema_type": "number"
     }
   ],
-  "version": 1
+  "version": 2
 }

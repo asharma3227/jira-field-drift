@@ -45,6 +45,6 @@ jobs:
           "$RUNNER_TEMP/smoke/bin/jira-field-drift" check examples/baseline-fields.json examples/current-fields.json --format json > report.json
           status=$?
           set -e
-          # The examples contain one breaking change, so the check must exit 2.
+          # The examples contain breaking changes, so the check must exit 2.
           test "$status" -eq 2
-          python -c "import json, sys; summary = json.load(open('report.json'))['summary']; sys.exit(summary != {'breaking': 1, 'warning': 1, 'info': 1, 'total': 3})"
+          python -c "import json, sys; summary = json.load(open('report.json'))['summary']; sys.exit(summary != {'breaking': 2, 'warning': 3, 'info': 2, 'total': 7})"

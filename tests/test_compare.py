@@ -1,7 +1,7 @@
 import pytest
 
 from jira_field_drift.compare import Change, ChangeKind, Severity, compare_fields
-from jira_field_drift.models import Field
+from jira_field_drift.models import Field, FieldContext, FieldOption
 
 
 def field(field_id: str, name: str, kind: str = "option", custom: str = "select") -> Field:
@@ -117,3 +117,78 @@ def test_ignores_key_and_lock_state_missing_on_one_side() -> None:
     current = [Field(id="customfield_1", name="Tier", key="customfield_1", is_locked=True)]
 
     assert compare_fields(baseline, current) == []
+
+
+def with_contexts(*contexts: FieldContext, name: str = "Region") -> Field:
+    return Field(id="customfield_1", name=name, schema_type="option", schema_custom="cascadingselect", contexts=contexts)
+
+
+def context(*options: FieldOption, context_id: str = "10200", name: str = "Default context") -> FieldContext:
+    return FieldContext(context_id, name, options)
+
+
+EMEA = FieldOption("10100", "EMEA")
+FRANCE = FieldOption("10101", "France", parent_id="10100")
+APAC = FieldOption("10102", "APAC")
+
+
+def test_reports_option_removals_additions_and_edits() -> None:
+    baseline = [with_contexts(context(EMEA, FRANCE, APAC))]
+    current = [with_contexts(context(FieldOption("10100", "Europe"), FieldOption("10101", "France", disabled=True, parent_id="10100"), FieldOption("10103", "AMER")))]
+
+    changes = compare_fields(baseline, current)
+
+    assert changes == [
+        Change(Severity.BREAKING, "customfield_1", "option removed: APAC (context: Default context)", ChangeKind.OPTION_REMOVED, "Region", "APAC", None, "10200", "10102"),
+        Change(Severity.INFO, "customfield_1", "option added: AMER (context: Default context)", ChangeKind.OPTION_ADDED, "Region", None, "AMER", "10200", "10103"),
+        Change(Severity.WARNING, "customfield_1", "option renamed from EMEA to Europe (context: Default context)", ChangeKind.OPTION_RENAMED, "Region", "EMEA", "Europe", "10200", "10100"),
+        Change(Severity.WARNING, "customfield_1", "option disabled: Europe / France (context: Default context)", ChangeKind.OPTION_DISABLED, "Region", False, True, "10200", "10101"),
+    ]
+
+
+def test_cascading_child_options_are_labelled_with_their_parent() -> None:
+    changes = compare_fields([with_contexts(context(EMEA, FRANCE))], [with_contexts(context(EMEA))])
+
+    assert [change.message for change in changes] == ["option removed: EMEA / France (context: Default context)"]
+
+
+def test_reports_re_enabled_options_as_informational() -> None:
+    changes = compare_fields([with_contexts(context(FieldOption("10100", "EMEA", disabled=True)))], [with_contexts(context(EMEA))])
+
+    assert [(change.severity, change.kind, change.message) for change in changes] == [
+        (Severity.INFO, ChangeKind.OPTION_ENABLED, "option enabled: EMEA (context: Default context)"),
+    ]
+
+
+def test_reports_context_removals_additions_and_renames() -> None:
+    baseline = [with_contexts(context(EMEA), context(APAC, context_id="10201", name="Support projects"))]
+    current = [with_contexts(context(EMEA, name="Global context"), context(context_id="10202", name="Sales projects"))]
+
+    changes = compare_fields(baseline, current)
+
+    assert [(change.severity, change.kind, change.message, change.context_id) for change in changes] == [
+        (Severity.BREAKING, ChangeKind.CONTEXT_REMOVED, "context removed: Support projects", "10201"),
+        (Severity.INFO, ChangeKind.CONTEXT_ADDED, "context added: Sales projects", "10202"),
+        (Severity.INFO, ChangeKind.CONTEXT_RENAMED, "context renamed from Default context to Global context", "10200"),
+    ]
+
+
+def test_options_of_removed_contexts_are_not_reported_separately() -> None:
+    changes = compare_fields([with_contexts(context(EMEA, APAC))], [with_contexts()])
+
+    assert [change.kind for change in changes] == [ChangeKind.CONTEXT_REMOVED]
+
+
+@pytest.mark.parametrize("side", ["baseline", "current"])
+def test_contexts_captured_on_one_side_only_are_not_compared(side: str) -> None:
+    captured, not_captured = with_contexts(context(EMEA)), Field(id="customfield_1", name="Region", schema_type="option", schema_custom="cascadingselect")
+    baseline, current = (captured, not_captured) if side == "baseline" else (not_captured, captured)
+
+    assert compare_fields([baseline], [current]) == []
+
+
+def test_contexts_are_compared_alongside_field_level_changes() -> None:
+    changes = compare_fields([with_contexts(context(EMEA, APAC))], [with_contexts(context(EMEA), name="Sales region")])
+
+    assert [change.kind for change in changes] == [ChangeKind.RENAMED, ChangeKind.OPTION_REMOVED]
+    assert changes[1].field_name == "Sales region"

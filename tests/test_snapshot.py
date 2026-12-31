@@ -15,7 +15,7 @@ from urllib.response import addinfourl
 import pytest
 
 from jira_field_drift import snapshot
-from jira_field_drift.models import Field
+from jira_field_drift.models import Field, FieldContext, FieldOption
 from jira_field_drift.snapshot import fetch_jira_fields_from_environment, parse_retry_after, read_snapshot, write_snapshot
 
 
@@ -379,8 +379,102 @@ def test_parse_retry_after_accepts_seconds_and_http_dates() -> None:
     assert 0.0 < parse_retry_after(format_datetime(datetime.now(timezone.utc) + timedelta(seconds=30)).replace("+0000", "-0000")) <= 30.0
 
 
-def test_read_snapshot_still_reads_version_1_files_without_item_types() -> None:
-    fields = read_snapshot(Path(__file__).parents[1] / "examples" / "baseline-fields.json")
+def test_read_snapshot_still_reads_version_1_files(tmp_path: Path) -> None:
+    """The exact shape written by jira-field-drift 0.1."""
+    entry = {
+        "id": "customfield_10001",
+        "is_locked": False,
+        "key": "customfield_10001",
+        "name": "Customer tier",
+        "schema_custom": "com.atlassian.jira.plugin.system.customfieldtypes:select",
+        "schema_custom_id": 10001,
+        "schema_type": "option",
+    }
+    path = write_json(tmp_path / "snapshot.json", {"fields": [entry], "version": 1})
 
-    assert [field.id for field in fields] == ["customfield_10001", "customfield_10002"]
-    assert all(field.schema_items is None for field in fields)
+    (field,) = read_snapshot(path)
+
+    assert field.schema_items is None
+    assert field.contexts is None
+    assert field.name == "Customer tier"
+
+
+def test_examples_are_current_format_snapshots() -> None:
+    for name in ("baseline-fields.json", "current-fields.json"):
+        path = Path(__file__).parents[1] / "examples" / name
+        assert json.loads(path.read_text(encoding="utf-8"))["version"] == snapshot.SNAPSHOT_VERSION
+        assert all(field.contexts is not None for field in read_snapshot(path))
+
+
+CONTEXT = {"id": "10200", "name": "Default context", "options": [{"id": "10100", "value": "Gold"}]}
+
+
+@pytest.mark.parametrize(
+    ("contexts", "expected"),
+    [
+        ({"id": "10200"}, "fields[0]: 'contexts' must be an array, got object"),
+        (["10200"], "fields[0]: contexts[0]: expected an object, got string"),
+        ([{"name": "No id", "options": []}], "fields[0]: contexts[0]: 'id' must be a non-empty string"),
+        ([{"id": "10200", "options": []}], "fields[0]: contexts[0]: 'name' must be a string"),
+        ([{**CONTEXT, "projects": []}], "fields[0]: contexts[0]: unknown key(s): projects"),
+        ([{**CONTEXT, "options": {}}], "fields[0]: contexts[0]: 'options' must be an array, got object"),
+        ([CONTEXT, CONTEXT], "fields[0]: duplicate context id(s): 10200"),
+        ([{**CONTEXT, "options": [{"id": "10100"}]}], "fields[0]: contexts[0]: options[0]: 'value' must be a string"),
+        ([{**CONTEXT, "options": [{"value": "Gold"}]}], "fields[0]: contexts[0]: options[0]: 'id' must be a non-empty string"),
+        ([{**CONTEXT, "options": [{"id": "10100", "value": "Gold", "disabled": "no"}]}], "options[0]: 'disabled' must be a boolean, got string"),
+        ([{**CONTEXT, "options": [{"id": "10100", "value": "Gold", "parent_id": ""}]}], "options[0]: 'parent_id' must be a non-empty string or null"),
+        ([{**CONTEXT, "options": [{"id": "10100", "value": "Gold", "colour": "gold"}]}], "options[0]: unknown key(s): colour"),
+        ([{**CONTEXT, "options": [{"id": "10100", "value": "Gold"}, {"id": "10100", "value": "Silver"}]}], "contexts[0]: duplicate option id(s): 10100"),
+    ],
+)
+def test_read_snapshot_rejects_malformed_contexts(tmp_path: Path, contexts: object, expected: str) -> None:
+    path = write_json(tmp_path / "snapshot.json", {"version": 2, "fields": [{**VALID_FIELD, "contexts": contexts}]})
+
+    with pytest.raises(ValueError) as error:
+        read_snapshot(path)
+
+    assert str(error.value).startswith(f"{path}: ")
+    assert expected in str(error.value)
+
+
+def test_contexts_and_options_round_trip_in_id_order(tmp_path: Path) -> None:
+    contexts = [
+        {"id": "10300", "name": "Support projects", "options": []},
+        {
+            "id": "10200",
+            "name": "Default context",
+            "options": [
+                {"id": "10110", "value": "France", "parent_id": "10100"},
+                {"id": "10100", "value": "EMEA", "disabled": True},
+                {"id": "9999", "value": "Legacy"},
+            ],
+        },
+    ]
+    source = write_json(tmp_path / "source.json", {"version": 2, "fields": [{**VALID_FIELD, "contexts": contexts}, {"id": "summary", "name": "Summary"}]})
+    fields = read_snapshot(source)
+    target = tmp_path / "target.json"
+
+    write_snapshot(target, fields)
+
+    assert read_snapshot(target) == fields
+    written = json.loads(target.read_text(encoding="utf-8"))["fields"]
+    assert [context["id"] for context in written[0]["contexts"]] == ["10200", "10300"]
+    assert written[0]["contexts"][0]["options"] == [
+        {"id": "9999", "value": "Legacy", "disabled": False, "parent_id": None},
+        {"id": "10100", "value": "EMEA", "disabled": True, "parent_id": None},
+        {"id": "10110", "value": "France", "disabled": False, "parent_id": "10100"},
+    ]
+    assert "contexts" not in written[1], "fields without captured contexts stay minimal"
+
+
+def test_to_dict_orders_contexts_and_options_built_in_any_order() -> None:
+    field = Field(
+        id="customfield_1",
+        name="Region",
+        contexts=(FieldContext("10300", "Later", ()), FieldContext("10200", "Default", (FieldOption("10101", "B"), FieldOption("10100", "A")))),
+    )
+
+    data = field.to_dict()
+
+    assert [context["id"] for context in data["contexts"]] == ["10200", "10300"]
+    assert [option["id"] for option in data["contexts"][0]["options"]] == ["10100", "10101"]

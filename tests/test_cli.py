@@ -16,7 +16,8 @@ def test_check_returns_nonzero_for_breaking_drift(capsys) -> None:
 
     assert result == 2
     assert "BREAKING customfield_10001" in output
-    assert "Summary: 1 breaking, 1 warning, 1 info" in output
+    assert "BREAKING customfield_10002: option removed: Legacy" in output
+    assert "Summary: 2 breaking, 3 warning, 2 info" in output
 
 
 def test_check_json_output(capsys) -> None:
@@ -80,37 +81,37 @@ def test_check_json_output_is_valid_json_with_every_change(capsys) -> None:
 
     payload = json.loads(capsys.readouterr().out)
 
-    assert payload == {
-        "summary": {"breaking": 1, "warning": 1, "info": 1, "total": 3},
-        "changes": [
-            {
-                "severity": "info",
-                "field_id": "customfield_10003",
-                "message": "added: Risk score",
-                "kind": "field_added",
-                "field_name": "Risk score",
-                "before": None,
-                "after": "Risk score",
-            },
-            {
-                "severity": "breaking",
-                "field_id": "customfield_10001",
-                "message": "type changed from option to array",
-                "kind": "type_changed",
-                "field_name": "Customer tier",
-                "before": "option",
-                "after": "array",
-            },
-            {
-                "severity": "warning",
-                "field_id": "customfield_10002",
-                "message": "renamed from Data domain to Data product",
-                "kind": "renamed",
-                "field_name": "Data product",
-                "before": "Data domain",
-                "after": "Data product",
-            },
-        ],
+    assert payload["summary"] == {"breaking": 2, "warning": 3, "info": 2, "total": 7}
+    assert [change["kind"] for change in payload["changes"]] == [
+        "field_added",
+        "type_changed",
+        "renamed",
+        "option_removed",
+        "option_added",
+        "option_renamed",
+        "option_disabled",
+    ]
+    assert payload["changes"][1] == {
+        "severity": "breaking",
+        "field_id": "customfield_10001",
+        "message": "type changed from option to array",
+        "kind": "type_changed",
+        "field_name": "Customer tier",
+        "before": "option",
+        "after": "array",
+        "context_id": None,
+        "option_id": None,
+    }
+    assert payload["changes"][3] == {
+        "severity": "breaking",
+        "field_id": "customfield_10002",
+        "message": "option removed: Legacy (context: Default Configuration Scheme for Data domain)",
+        "kind": "option_removed",
+        "field_name": "Data product",
+        "before": "Legacy",
+        "after": None,
+        "context_id": "10201",
+        "option_id": "10112",
     }
 
 
@@ -164,5 +165,5 @@ def test_check_markdown_output(capsys) -> None:
     output = capsys.readouterr().out
 
     assert result == 2
-    assert output.startswith("### Jira field drift: 1 breaking, 1 warning, 1 info\n")
+    assert output.startswith("### Jira field drift: 2 breaking, 3 warning, 2 info\n")
     assert "| **Breaking** | `customfield_10001` Customer tier | type changed from option to array |" in output
