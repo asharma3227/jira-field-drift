@@ -262,3 +262,36 @@ def test_check_live_reports_missing_configuration(monkeypatch, capsys, fake_jira
 def test_check_live_reads_the_baseline_before_calling_jira(tmp_path, capsys, fake_jira) -> None:
     assert main(["check", str(tmp_path / "missing.json"), "--live"]) == 1
     assert fake_jira.requests == []
+
+
+def test_check_watch_limits_the_report_and_exit_code(tmp_path, capsys) -> None:
+    watchlist = tmp_path / "watch.txt"
+    watchlist.write_text("Risk score\ncustomfield_10002\n", encoding="utf-8")
+
+    result = main(["check", str(EXAMPLES / "baseline-fields.json"), str(EXAMPLES / "current-fields.json"), "--watch", str(watchlist)])
+    captured = capsys.readouterr()
+
+    assert result == 2, "the removed Legacy option of customfield_10002 is still breaking"
+    assert "customfield_10001" not in captured.out
+    assert "INFO     customfield_10003: added: Risk score" in captured.out
+    assert "Summary: 1 breaking, 3 warning, 2 info" in captured.out
+    assert captured.err == ""
+
+
+def test_check_watch_passes_when_only_unwatched_fields_break(tmp_path, capsys) -> None:
+    watchlist = tmp_path / "watch.txt"
+    watchlist.write_text("Risk score\nStory points\n", encoding="utf-8")
+
+    result = main(["check", str(EXAMPLES / "baseline-fields.json"), str(EXAMPLES / "current-fields.json"), "--watch", str(watchlist), "--format", "json"])
+    captured = capsys.readouterr()
+
+    assert result == 0
+    assert json.loads(captured.out)["summary"] == {"breaking": 0, "warning": 0, "info": 1, "total": 1}
+    assert captured.err == "warning: --watch entries match no field in either snapshot: Story points\n"
+
+
+def test_check_watch_reports_unreadable_watchlists(tmp_path, capsys) -> None:
+    result = main(["check", str(EXAMPLES / "baseline-fields.json"), str(EXAMPLES / "current-fields.json"), "--watch", str(tmp_path / "missing.txt")])
+
+    assert result == 1
+    assert "missing.txt" in capsys.readouterr().err

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from .compare import Severity, compare_fields
+from .filters import only_watched, read_watchlist, watched_field_ids
 from .report import render_json, render_markdown, render_text
 from .snapshot import fetch_jira_fields_from_environment, read_snapshot, write_snapshot
 
@@ -48,6 +49,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Compare the baseline with Jira directly, using the JIRA_* environment variables, without writing a snapshot.",
     )
+    check.add_argument(
+        "--watch",
+        type=Path,
+        metavar="FILE",
+        help="Only report changes to the fields listed in FILE, one field ID or name per line.",
+    )
     check.add_argument("--format", choices=tuple(RENDERERS), default="text", help="Report format (default: text).")
     check.add_argument(
         "--fail-on",
@@ -74,6 +81,7 @@ def main(argv: list[str] | None = None) -> int:
             print(message)
             return 0
 
+        watchlist = read_watchlist(args.watch) if args.watch else None
         baseline = read_snapshot(args.baseline)
         if args.live:
             # Fetch contexts only when the baseline has them; otherwise they could not be compared anyway.
@@ -81,6 +89,11 @@ def main(argv: list[str] | None = None) -> int:
         else:
             current = read_snapshot(args.current)
         changes = compare_fields(baseline, current)
+        if watchlist is not None:
+            watched, unmatched = watched_field_ids(watchlist, baseline, current)
+            if unmatched:
+                print(f"warning: --watch entries match no field in either snapshot: {', '.join(unmatched)}", file=sys.stderr)
+            changes = only_watched(changes, watched)
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as error:
         # Keep stdout reserved for the report so `--format json` stays parseable.
         print(f"error: {error}", file=sys.stderr)

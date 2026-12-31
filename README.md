@@ -119,6 +119,24 @@ jira-field-drift check baseline.json current.json --fail-on warning
 
 `--fail-on` accepts `breaking` (the default) or `warning`. Informational changes such as new fields never fail the check.
 
+### Watch only the fields you depend on
+
+A large site has hundreds of fields, and most of them are irrelevant to a given pipeline. List the fields your models read in a text file, one field ID or name per line, and pass it with `--watch`. Names are matched case-insensitively against both snapshots, so a watched field is still followed after a rename; blank lines and lines starting with `#` are ignored.
+
+```text
+# fields used by the warehouse
+customfield_10001
+Data product
+```
+
+```bash
+jira-field-drift check baseline.json current.json --watch warehouse-fields.txt
+```
+
+Only changes to watched fields are reported or affect the exit code. Entries that match no field in either snapshot are listed in a warning on stderr, because they usually mean a typo.
+
+### Output formats
+
 Use `--format json` to integrate with CI or an orchestration system:
 
 ```bash
