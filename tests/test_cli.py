@@ -81,7 +81,8 @@ def test_check_json_output_is_valid_json_with_every_change(capsys) -> None:
 
     payload = json.loads(capsys.readouterr().out)
 
-    assert payload["summary"] == {"breaking": 2, "warning": 3, "info": 2, "total": 7}
+    assert payload["summary"] == {"breaking": 2, "warning": 3, "info": 2, "total": 7, "accepted": 0}
+    assert payload["accepted"] == []
     assert [change["kind"] for change in payload["changes"]] == [
         "field_added",
         "type_changed",
@@ -119,7 +120,7 @@ def test_check_json_output_for_no_drift_has_zero_counts(capsys) -> None:
     baseline = str(EXAMPLES / "baseline-fields.json")
 
     assert main(["check", baseline, baseline, "--format", "json"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"summary": {"breaking": 0, "warning": 0, "info": 0, "total": 0}, "changes": []}
+    assert json.loads(capsys.readouterr().out) == {"summary": {"breaking": 0, "warning": 0, "info": 0, "total": 0, "accepted": 0}, "changes": [], "accepted": []}
 
 
 def test_check_without_drift_exits_zero(capsys) -> None:
@@ -286,7 +287,7 @@ def test_check_watch_passes_when_only_unwatched_fields_break(tmp_path, capsys) -
     captured = capsys.readouterr()
 
     assert result == 0
-    assert json.loads(captured.out)["summary"] == {"breaking": 0, "warning": 0, "info": 1, "total": 1}
+    assert json.loads(captured.out)["summary"] == {"breaking": 0, "warning": 0, "info": 1, "total": 1, "accepted": 0}
     assert captured.err == "warning: --watch entries match no field in either snapshot: Story points\n"
 
 
@@ -295,3 +296,58 @@ def test_check_watch_reports_unreadable_watchlists(tmp_path, capsys) -> None:
 
     assert result == 1
     assert "missing.txt" in capsys.readouterr().err
+
+
+def test_check_accept_suppresses_reviewed_changes(capsys) -> None:
+    result = main(["check", str(EXAMPLES / "baseline-fields.json"), str(EXAMPLES / "current-fields.json"), "--accept", str(EXAMPLES / "accepted-drift.json")])
+    captured = capsys.readouterr()
+
+    assert result == 2, "the type change of customfield_10001 has not been accepted"
+    assert "renamed from Data domain" not in captured.out
+    assert "option removed: Legacy" not in captured.out
+    assert captured.out.endswith("Summary: 1 breaking, 2 warning, 2 info\nAccepted: 2 reviewed changes not shown\n")
+    assert captured.err == ""
+
+
+def test_check_accept_lets_a_fully_reviewed_check_pass(tmp_path, capsys) -> None:
+    accepted = tmp_path / "accepted.json"
+    accepted.write_text(json.dumps({"accepted": [{"field_id": "customfield_10001", "kind": "type_changed", "before": "option", "after": "array"}, {"field_id": "customfield_10002", "kind": "option_removed", "option_id": "10112"}]}), encoding="utf-8")
+
+    result = main(["check", str(EXAMPLES / "baseline-fields.json"), str(EXAMPLES / "current-fields.json"), "--accept", str(accepted), "--format", "json"])
+    payload = json.loads(capsys.readouterr().out)
+
+    assert result == 0
+    assert payload["summary"] == {"breaking": 0, "warning": 3, "info": 2, "total": 5, "accepted": 2}
+    assert [(change["field_id"], change["kind"]) for change in payload["accepted"]] == [("customfield_10001", "type_changed"), ("customfield_10002", "option_removed")]
+
+
+def test_check_accept_does_not_hide_a_different_change_of_the_same_kind(tmp_path, capsys) -> None:
+    accepted = tmp_path / "accepted.json"
+    accepted.write_text(json.dumps({"accepted": [{"field_id": "customfield_10001", "kind": "type_changed", "after": "string"}]}), encoding="utf-8")
+
+    result = main(["check", str(EXAMPLES / "baseline-fields.json"), str(EXAMPLES / "current-fields.json"), "--accept", str(accepted)])
+    captured = capsys.readouterr()
+
+    assert result == 2
+    assert "BREAKING customfield_10001: type changed from option to array" in captured.out
+    assert captured.err == "warning: 1 --accept entry matched no change and can be removed: customfield_10001 type_changed\n"
+
+
+def test_check_accept_and_watch_combine(tmp_path, capsys) -> None:
+    watchlist = tmp_path / "watch.txt"
+    watchlist.write_text("Customer tier\n", encoding="utf-8")
+
+    result = main(["check", str(EXAMPLES / "baseline-fields.json"), str(EXAMPLES / "current-fields.json"), "--watch", str(watchlist), "--accept", str(EXAMPLES / "accepted-drift.json")])
+    captured = capsys.readouterr()
+
+    assert result == 2
+    assert captured.out == "BREAKING customfield_10001: type changed from option to array\nSummary: 1 breaking, 0 warning, 0 info\n"
+    assert captured.err == "", "entries for unwatched fields still matched a change, so they are not stale"
+
+
+def test_check_accept_reports_malformed_files(tmp_path, capsys) -> None:
+    accepted = tmp_path / "accepted.json"
+    accepted.write_text(json.dumps({"accepted": [{"field_id": "customfield_10001", "kind": "retyped"}]}), encoding="utf-8")
+
+    assert main(["check", str(EXAMPLES / "baseline-fields.json"), str(EXAMPLES / "current-fields.json"), "--accept", str(accepted)]) == 1
+    assert f"{accepted}: accepted[0]: 'kind' must be one of:" in capsys.readouterr().err

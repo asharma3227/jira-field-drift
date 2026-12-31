@@ -4,17 +4,22 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from typing import Any
+from typing import Any, Sequence
 
 from .compare import Change, Severity
 
 
-def summarize(changes: list[Change]) -> dict[str, int]:
-    """Count changes per severity, always including every severity."""
+def summarize(changes: list[Change], accepted: Sequence[Change] = ()) -> dict[str, int]:
+    """Count reported changes per severity, always including every severity, plus accepted changes."""
     counts = Counter(change.severity for change in changes)
     summary = {severity.value: counts[severity] for severity in Severity}
     summary["total"] = len(changes)
+    summary["accepted"] = len(accepted)
     return summary
+
+
+def _count(changes: Sequence[Change], adjective: str) -> str:
+    return f"{len(changes)} {adjective} change{'' if len(changes) == 1 else 's'}"
 
 
 def change_to_dict(change: Change) -> dict[str, Any]:
@@ -31,14 +36,23 @@ def change_to_dict(change: Change) -> dict[str, Any]:
     }
 
 
-def render_json(changes: list[Change]) -> str:
-    return json.dumps({"summary": summarize(changes), "changes": [change_to_dict(change) for change in changes]}, indent=2)
+def render_json(changes: list[Change], accepted: Sequence[Change] = ()) -> str:
+    return json.dumps(
+        {
+            "summary": summarize(changes, accepted),
+            "changes": [change_to_dict(change) for change in changes],
+            "accepted": [change_to_dict(change) for change in accepted],
+        },
+        indent=2,
+    )
 
 
-def render_text(changes: list[Change]) -> str:
+def render_text(changes: list[Change], accepted: Sequence[Change] = ()) -> str:
     summary = summarize(changes)
     lines = [f"{change.severity.value.upper():<8} {change.field_id}: {change.message}" for change in changes]
     lines.append(f"Summary: {summary['breaking']} breaking, {summary['warning']} warning, {summary['info']} info")
+    if accepted:
+        lines.append(f"Accepted: {_count(accepted, 'reviewed')} not shown")
     return "\n".join(lines)
 
 
@@ -52,10 +66,12 @@ def escape_markdown(text: str) -> str:
     return " ".join(escaped.splitlines())
 
 
-def render_markdown(changes: list[Change]) -> str:
+def render_markdown(changes: list[Change], accepted: Sequence[Change] = ()) -> str:
     """Render a table suited to pull request comments and CI job summaries, most severe first."""
     summary = summarize(changes)
     lines = [f"### Jira field drift: {summary['breaking']} breaking, {summary['warning']} warning, {summary['info']} info", ""]
+    if accepted:
+        lines += [f"_{_count(accepted, 'accepted')} not shown._", ""]
     if not changes:
         lines.append("No field drift detected.")
         return "\n".join(lines)

@@ -1,0 +1,18 @@
+{
+  "accepted": [
+    {
+      "field_id": "customfield_10002",
+      "kind": "renamed",
+      "before": "Data domain",
+      "after": "Data product",
+      "reason": "Renamed with the data product rollout; dashboards updated"
+    },
+    {
+      "field_id": "customfield_10002",
+      "kind": "option_removed",
+      "context_id": "10201",
+      "option_id": "10112",
+      "reason": "Legacy domain retired; issues migrated to Operations"
+    }
+  ]
+}

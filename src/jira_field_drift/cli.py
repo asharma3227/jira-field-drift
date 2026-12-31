@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from .compare import Severity, compare_fields
-from .filters import only_watched, read_watchlist, watched_field_ids
+from .filters import only_watched, read_accepted, read_watchlist, split_accepted, watched_field_ids
 from .report import render_json, render_markdown, render_text
 from .snapshot import fetch_jira_fields_from_environment, read_snapshot, write_snapshot
 
@@ -55,6 +55,12 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help="Only report changes to the fields listed in FILE, one field ID or name per line.",
     )
+    check.add_argument(
+        "--accept",
+        type=Path,
+        metavar="FILE",
+        help="JSON file of already reviewed changes to leave out of the report and the exit code.",
+    )
     check.add_argument("--format", choices=tuple(RENDERERS), default="text", help="Report format (default: text).")
     check.add_argument(
         "--fail-on",
@@ -82,24 +88,29 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         watchlist = read_watchlist(args.watch) if args.watch else None
+        accept_entries = read_accepted(args.accept) if args.accept else []
         baseline = read_snapshot(args.baseline)
         if args.live:
             # Fetch contexts only when the baseline has them; otherwise they could not be compared anyway.
             current = fetch_jira_fields_from_environment(include_options=any(field.contexts is not None for field in baseline))
         else:
             current = read_snapshot(args.current)
-        changes = compare_fields(baseline, current)
+        changes, accepted, unused = split_accepted(compare_fields(baseline, current), accept_entries)
+        if unused:
+            # Stale entries could hide a future change that happens to match them.
+            described = "; ".join(entry.describe() for entry in unused)
+            print(f"warning: {len(unused)} --accept entr{'y' if len(unused) == 1 else 'ies'} matched no change and can be removed: {described}", file=sys.stderr)
         if watchlist is not None:
             watched, unmatched = watched_field_ids(watchlist, baseline, current)
             if unmatched:
                 print(f"warning: --watch entries match no field in either snapshot: {', '.join(unmatched)}", file=sys.stderr)
-            changes = only_watched(changes, watched)
+            changes, accepted = only_watched(changes, watched), only_watched(accepted, watched)
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as error:
         # Keep stdout reserved for the report so `--format json` stays parseable.
         print(f"error: {error}", file=sys.stderr)
         return 1
 
-    print(RENDERERS[args.format](changes))
+    print(RENDERERS[args.format](changes, accepted))
     return 2 if any(change.severity in FAIL_ON[args.fail_on] for change in changes) else 0
 
 

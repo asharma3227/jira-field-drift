@@ -1,9 +1,10 @@
+import json
 from pathlib import Path
 
 import pytest
 
-from jira_field_drift.compare import compare_fields
-from jira_field_drift.filters import only_watched, read_watchlist, watched_field_ids
+from jira_field_drift.compare import Change, ChangeKind, Severity, compare_fields
+from jira_field_drift.filters import AcceptedChange, only_watched, read_accepted, read_watchlist, split_accepted, watched_field_ids
 from jira_field_drift.models import Field
 
 
@@ -58,3 +59,81 @@ def test_only_watched_keeps_changes_to_watched_fields() -> None:
         ("customfield_3", "removed: Legacy"),
         ("customfield_2", "renamed from Data domain to Data product"),
     ]
+
+
+def write_accepted(tmp_path: Path, payload: object) -> Path:
+    path = tmp_path / "accepted.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def test_read_accepted_parses_criteria_and_reason(tmp_path: Path) -> None:
+    path = write_accepted(
+        tmp_path,
+        {"accepted": [{"field_id": "customfield_1", "kind": "renamed", "after": "Customer tier", "reason": "DATA-123"}, {"field_id": "customfield_2", "kind": "option_disabled", "context_id": "10200", "option_id": "10100", "after": True}]},
+    )
+
+    assert read_accepted(path) == [
+        AcceptedChange((("field_id", "customfield_1"), ("kind", "renamed"), ("after", "Customer tier")), "DATA-123"),
+        AcceptedChange((("field_id", "customfield_2"), ("kind", "option_disabled"), ("context_id", "10200"), ("option_id", "10100"), ("after", True))),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ([], "expected an object with an 'accepted' array"),
+        ({"accepted": {}}, "expected an object with an 'accepted' array"),
+        ({"accepted": ["customfield_1"]}, "accepted[0]: expected an object, got string"),
+        ({"accepted": [{"kind": "renamed"}]}, "accepted[0]: 'field_id' must be a non-empty string"),
+        ({"accepted": [{"field_id": "customfield_1"}]}, "accepted[0]: 'kind' must be one of: context_added, "),
+        ({"accepted": [{"field_id": "customfield_1", "kind": "renamed", "severity": "info"}]}, "accepted[0]: unknown key(s): severity"),
+        ({"accepted": [{"field_id": "customfield_1", "kind": "option_removed", "option_id": 10100}]}, "accepted[0]: 'option_id' must be a string"),
+        ({"accepted": [{"field_id": "customfield_1", "kind": "renamed", "after": ["a"]}]}, "accepted[0]: 'after' must be a string, boolean or null, got array"),
+        ({"accepted": [{"field_id": "customfield_1", "kind": "renamed", "reason": 1}]}, "accepted[0]: 'reason' must be a string"),
+    ],
+)
+def test_read_accepted_rejects_malformed_files(tmp_path: Path, payload: object, expected: str) -> None:
+    path = write_accepted(tmp_path, payload)
+
+    with pytest.raises(ValueError) as error:
+        read_accepted(path)
+
+    assert str(error.value).startswith(f"{path}: ")
+    assert expected in str(error.value)
+
+
+@pytest.mark.parametrize(("content", "expected"), [(b"{", "not valid JSON"), (b"\xff", "not valid UTF-8")])
+def test_read_accepted_rejects_unreadable_files(tmp_path: Path, content: bytes, expected: str) -> None:
+    path = tmp_path / "accepted.json"
+    path.write_bytes(content)
+
+    with pytest.raises(ValueError, match=expected):
+        read_accepted(path)
+
+
+RENAME = Change(Severity.WARNING, "customfield_1", "renamed from Tier to Customer tier", ChangeKind.RENAMED, "Customer tier", "Tier", "Customer tier")
+REMOVED_OPTION = Change(Severity.BREAKING, "customfield_2", "option removed: Legacy", ChangeKind.OPTION_REMOVED, "Domain", "Legacy", None, "10200", "10112")
+
+
+def test_split_accepted_matches_every_given_criterion() -> None:
+    entries = [
+        AcceptedChange((("field_id", "customfield_1"), ("kind", "renamed"), ("after", "Customer tier"))),
+        AcceptedChange((("field_id", "customfield_2"), ("kind", "option_removed"), ("option_id", "10999"))),
+        AcceptedChange((("field_id", "customfield_2"), ("kind", "option_removed"), ("after", None))),
+    ]
+
+    remaining, accepted, unused = split_accepted([RENAME, REMOVED_OPTION], entries)
+
+    assert remaining == []
+    assert accepted == [RENAME, REMOVED_OPTION]
+    assert unused == [entries[1]]
+    assert unused[0].describe() == "customfield_2 option_removed 10999"
+
+
+def test_split_accepted_keeps_changes_that_differ_from_the_reviewed_one() -> None:
+    entry = AcceptedChange((("field_id", "customfield_1"), ("kind", "renamed"), ("after", "Tier (old)")))
+
+    remaining, accepted, unused = split_accepted([RENAME], [entry])
+
+    assert (remaining, accepted, unused) == ([RENAME], [], [entry])

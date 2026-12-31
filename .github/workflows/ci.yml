@@ -47,4 +47,4 @@ jobs:
           set -e
           # The examples contain breaking changes, so the check must exit 2.
           test "$status" -eq 2
-          python -c "import json, sys; summary = json.load(open('report.json'))['summary']; sys.exit(summary != {'breaking': 2, 'warning': 3, 'info': 2, 'total': 7})"
+          python -c "import json, sys; summary = json.load(open('report.json'))['summary']; sys.exit(summary != {'breaking': 2, 'warning': 3, 'info': 2, 'total': 7, 'accepted': 0})"

@@ -135,6 +135,30 @@ jira-field-drift check baseline.json current.json --watch warehouse-fields.txt
 
 Only changes to watched fields are reported or affect the exit code. Entries that match no field in either snapshot are listed in a warning on stderr, because they usually mean a typo.
 
+### Accept drift that has been reviewed
+
+Once a change has been handled downstream, list it in an accepted-drift file so later checks stop failing on it while still catching anything new. Each entry needs `field_id` and `kind` (see the JSON report below) and may add `context_id`, `option_id`, `before` and `after` to pin the exact change; an entry only suppresses changes that match every value it gives. `reason` is free text for reviewers and is ignored when matching. See [`examples/accepted-drift.json`](examples/accepted-drift.json):
+
+```json
+{
+  "accepted": [
+    {
+      "field_id": "customfield_10002",
+      "kind": "renamed",
+      "before": "Data domain",
+      "after": "Data product",
+      "reason": "Renamed with the data product rollout; dashboards updated"
+    }
+  ]
+}
+```
+
+```bash
+jira-field-drift check examples/baseline-fields.json examples/current-fields.json --accept examples/accepted-drift.json
+```
+
+Accepted changes are left out of the report and the exit code, and counted instead (`Accepted: 2 reviewed changes not shown`). Entries that no longer match any change are listed in a warning on stderr so the file can be kept tidy. `--accept` and `--watch` can be combined.
+
 ### Output formats
 
 Use `--format json` to integrate with CI or an orchestration system:
@@ -143,11 +167,11 @@ Use `--format json` to integrate with CI or an orchestration system:
 jira-field-drift check baseline.json current.json --format json
 ```
 
-The report contains per-severity counts and one entry per change. `kind` identifies the rule that matched, and `before`/`after` hold the compared values, so tools do not need to parse `message`:
+The report contains per-severity counts and one entry per change; changes suppressed by `--accept` are listed separately under `accepted` and counted in `summary.accepted`. `kind` identifies the rule that matched, and `before`/`after` hold the compared values, so tools do not need to parse `message`:
 
 ```json
 {
-  "summary": {"breaking": 2, "warning": 3, "info": 2, "total": 7},
+  "summary": {"breaking": 2, "warning": 3, "info": 2, "total": 7, "accepted": 0},
   "changes": [
     {
       "severity": "breaking",
@@ -171,7 +195,8 @@ The report contains per-severity counts and one entry per change. `kind` identif
       "context_id": "10201",
       "option_id": "10112"
     }
-  ]
+  ],
+  "accepted": []
 }
 ```
 
