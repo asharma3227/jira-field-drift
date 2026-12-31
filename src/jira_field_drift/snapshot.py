@@ -95,7 +95,8 @@ def fetch_jira_fields_from_environment() -> list[Field]:
     )
     try:
         with _urlopen(request, timeout=30) as response:
-            payload = json.loads(response.read().decode("utf-8"))
+            body = response.read()
+            content_type = response.headers.get("Content-Type") or "unknown"
     except HTTPError as error:
         if 300 <= error.code < 400:
             location = error.headers.get("Location") if error.headers else None
@@ -107,6 +108,20 @@ def fetch_jira_fields_from_environment() -> list[Field]:
     except URLError as error:
         raise RuntimeError("could not reach Jira; verify JIRA_BASE_URL and network access") from error
 
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except ValueError as error:
+        # Typically an HTML login, SSO or proxy page rather than the REST API.
+        raise RuntimeError(
+            f"Jira returned a response that is not JSON (Content-Type: {content_type}); "
+            "verify that JIRA_BASE_URL is the Jira site URL and that no proxy or login page intercepts API requests"
+        ) from error
     if not isinstance(payload, list):
-        raise RuntimeError("Jira returned an unexpected field payload")
-    return [Field.from_jira(item) for item in payload]
+        raise RuntimeError(f"Jira returned an unexpected field payload: expected an array, got {json_type_name(payload)}")
+    fields = []
+    for index, item in enumerate(payload):
+        try:
+            fields.append(Field.from_jira(item))
+        except ValueError as error:
+            raise RuntimeError(f"Jira returned an unexpected field entry at index {index}: {error}") from error
+    return fields

@@ -46,16 +46,29 @@ class Field:
     is_locked: bool | None = None
 
     @classmethod
-    def from_jira(cls, raw: dict[str, Any]) -> "Field":
+    def from_jira(cls, raw: Any) -> "Field":
+        """Build a field from a /rest/api/3/field entry, raising ValueError if it is malformed.
+
+        The result goes through the same validation as snapshot entries, so a
+        snapshot written from Jira data can always be read back.
+        """
+        if not isinstance(raw, dict):
+            raise ValueError(f"expected an object, got {json_type_name(raw)}")
+        if raw.get("id") in (None, ""):
+            raise ValueError("missing 'id'")
         schema = raw.get("schema") or {}
-        return cls(
-            id=str(raw["id"]),
-            name=str(raw.get("name", "")),
-            schema_type=schema.get("type"),
-            schema_custom=schema.get("custom"),
-            schema_custom_id=schema.get("customId"),
-            key=raw.get("key"),
-            is_locked=raw.get("isLocked"),
+        if not isinstance(schema, dict):
+            raise ValueError(f"'schema' must be an object, got {json_type_name(schema)}")
+        return cls.from_snapshot(
+            {
+                "id": str(raw["id"]),
+                "name": str(raw.get("name", "")),
+                "schema_type": schema.get("type"),
+                "schema_custom": schema.get("custom"),
+                "schema_custom_id": schema.get("customId"),
+                "key": raw.get("key"),
+                "is_locked": raw.get("isLocked"),
+            }
         )
 
     @classmethod

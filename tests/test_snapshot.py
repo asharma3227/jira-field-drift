@@ -1,5 +1,6 @@
 import io
 import json
+import re
 from email.message import Message
 from pathlib import Path
 from urllib.request import BaseHandler, Request
@@ -133,3 +134,28 @@ def test_fetch_does_not_follow_redirects_with_credentials(monkeypatch: pytest.Mo
         fetch_jira_fields_from_environment()
 
     assert [request.full_url for request in jira.requests] == ["https://your-site.atlassian.net/rest/api/3/field"]
+
+
+@pytest.mark.usefixtures("jira_env")
+def test_fetch_explains_non_json_responses(fake_jira) -> None:
+    fake_jira.respond(body=b"<!DOCTYPE html><html><title>Log in</title></html>", content_type="text/html;charset=UTF-8")
+
+    with pytest.raises(RuntimeError, match=r"not JSON \(Content-Type: text/html;charset=UTF-8\); verify that JIRA_BASE_URL"):
+        fetch_jira_fields_from_environment()
+
+
+@pytest.mark.usefixtures("jira_env")
+@pytest.mark.parametrize(
+    ("entry", "expected"),
+    [
+        ("customfield_1", "index 1: expected an object, got string"),
+        ({"name": "No id"}, "index 1: missing 'id'"),
+        ({"id": "customfield_2", "name": "Bad schema", "schema": "option"}, "index 1: 'schema' must be an object, got string"),
+        ({"id": "customfield_2", "name": "Bad custom id", "schema": {"type": "number", "customId": "10002"}}, "index 1: 'schema_custom_id' must be an integer or null, got string"),
+    ],
+)
+def test_fetch_rejects_malformed_field_entries(fake_jira, entry: object, expected: str) -> None:
+    fake_jira.respond([{"id": "summary", "name": "Summary", "schema": {"type": "string"}}, entry])
+
+    with pytest.raises(RuntimeError, match=re.escape(f"Jira returned an unexpected field entry at {expected}")):
+        fetch_jira_fields_from_environment()
