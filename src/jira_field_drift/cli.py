@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -34,7 +35,8 @@ def main(argv: list[str] | None = None) -> int:
 
         changes = compare_fields(read_snapshot(args.baseline), read_snapshot(args.current))
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as error:
-        print(f"error: {error}")
+        # Keep stdout reserved for the report so `--format json` stays parseable.
+        print(f"error: {error}", file=sys.stderr)
         return 1
 
     counts = Counter(change.severity for change in changes)

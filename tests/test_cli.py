@@ -28,9 +28,18 @@ def test_check_reports_malformed_snapshot_without_traceback(tmp_path, capsys) ->
     broken.write_text('{"version": 1, "fields": [{"id": "customfield_1", "name": "Tier", "extra": 1}]}', encoding="utf-8")
 
     result = main(["check", str(broken), str(EXAMPLES / "current-fields.json")])
-    output = capsys.readouterr().out
+    captured = capsys.readouterr()
 
     assert result == 1
-    assert output.startswith("error: ")
-    assert str(broken) in output
-    assert "unknown key(s): extra" in output
+    assert captured.err.startswith("error: ")
+    assert str(broken) in captured.err
+    assert "unknown key(s): extra" in captured.err
+
+
+def test_errors_go_to_stderr_so_json_output_stays_parseable(tmp_path, capsys) -> None:
+    result = main(["check", str(tmp_path / "missing.json"), str(EXAMPLES / "current-fields.json"), "--format", "json"])
+    captured = capsys.readouterr()
+
+    assert result == 1
+    assert captured.out == ""
+    assert "missing.json" in captured.err
