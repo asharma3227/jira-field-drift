@@ -351,3 +351,37 @@ def test_check_accept_reports_malformed_files(tmp_path, capsys) -> None:
 
     assert main(["check", str(EXAMPLES / "baseline-fields.json"), str(EXAMPLES / "current-fields.json"), "--accept", str(accepted)]) == 1
     assert f"{accepted}: accepted[0]: 'kind' must be one of:" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["BASELINE", "--fail-on", "warning", "CURRENT"],
+        ["--format", "json", "BASELINE", "CURRENT", "--fail-on", "warning"],
+        ["BASELINE", "--format", "json", "--fail-on", "warning", "CURRENT"],
+    ],
+)
+def test_check_accepts_options_anywhere_between_the_snapshots(capsys, argv) -> None:
+    paths = {"BASELINE": str(EXAMPLES / "baseline-fields.json"), "CURRENT": str(EXAMPLES / "current-fields.json")}
+
+    assert main(["check", *(paths.get(item, item) for item in argv)]) == 2
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["check", "a.json", "b.json", "c.json"], "unrecognized arguments: c.json"),
+        (["check", "a.json", "--bogus", "b.json"], "unrecognized arguments: --bogus"),
+        (["check", "a.json", "--live", "b.json"], "check needs either a current snapshot or --live, but not both"),
+        (["snapshot", "--output", "x.json", "extra"], "unrecognized arguments: extra"),
+    ],
+)
+def test_check_rejects_extra_arguments_with_the_command_usage(capsys, argv, expected) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        main(argv)
+
+    assert exit_info.value.code == 1
+    err = capsys.readouterr().err
+    assert err.startswith(f"usage: jira-field-drift {argv[0]} ")
+    assert expected in err

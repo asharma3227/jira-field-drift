@@ -35,6 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = ArgumentParser(prog="jira-field-drift", description="Detect Jira field metadata drift.")
     commands = parser.add_subparsers(dest="command", required=True)
     snapshot = commands.add_parser("snapshot", help="Fetch field metadata and write a snapshot.")
+    snapshot.set_defaults(command_parser=snapshot)
     snapshot.add_argument("--output", type=Path, required=True, help="Output JSON snapshot path.")
     snapshot.add_argument(
         "--include-options",
@@ -42,6 +43,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Also capture custom field contexts and select-list options (needs the Administer Jira permission).",
     )
     check = commands.add_parser("check", help="Compare a baseline snapshot with a current snapshot or with Jira itself.")
+    check.set_defaults(command_parser=check)
     check.add_argument("baseline", type=Path, help="Baseline snapshot.")
     check.add_argument("current", type=Path, nargs="?", help="Current snapshot. Omit it when using --live.")
     check.add_argument(
@@ -73,9 +75,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args, extras = parser.parse_known_args(argv)
+    command_parser = args.command_parser
+    if args.command == "check" and args.current is None and len(extras) == 1 and not extras[0].startswith("-"):
+        # argparse fills an optional positional with its default as soon as an option follows the
+        # baseline, which leaves CURRENT unparsed in `check BASELINE --fail-on warning CURRENT`.
+        args.current, extras = Path(extras[0]), []
+    if extras:
+        command_parser.error(f"unrecognized arguments: {' '.join(extras)}")
     if args.command == "check" and args.live == (args.current is not None):
-        parser.error("check needs either a current snapshot or --live, but not both")
+        command_parser.error("check needs either a current snapshot or --live, but not both")
     try:
         if args.command == "snapshot":
             fields = fetch_jira_fields_from_environment(include_options=args.include_options)
