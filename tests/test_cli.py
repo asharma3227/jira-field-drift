@@ -1,6 +1,10 @@
+import json
 from pathlib import Path
 
+import pytest
+
 from jira_field_drift.cli import main
+from jira_field_drift.snapshot import read_snapshot
 
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
@@ -43,3 +47,50 @@ def test_errors_go_to_stderr_so_json_output_stays_parseable(tmp_path, capsys) ->
     assert result == 1
     assert captured.out == ""
     assert "missing.json" in captured.err
+
+
+@pytest.mark.usefixtures("jira_env")
+def test_snapshot_command_writes_the_fetched_fields(tmp_path, capsys, fake_jira) -> None:
+    fake_jira.respond([{"id": "summary", "name": "Summary", "schema": {"type": "string"}}, {"id": "issuekey", "name": "Key"}])
+    output = tmp_path / "jira-fields.json"
+
+    result = main(["snapshot", "--output", str(output)])
+
+    assert result == 0
+    assert capsys.readouterr().out == f"Saved 2 fields to {output}\n"
+    assert [field.id for field in read_snapshot(output)] == ["issuekey", "summary"]
+
+
+def test_snapshot_command_reports_missing_configuration(tmp_path, capsys, monkeypatch, fake_jira) -> None:
+    for name in ("JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    output = tmp_path / "jira-fields.json"
+
+    result = main(["snapshot", "--output", str(output)])
+    captured = capsys.readouterr()
+
+    assert result == 1
+    assert captured.out == ""
+    assert "missing required environment variable(s)" in captured.err
+    assert not output.exists()
+
+
+def test_check_json_output_is_valid_json_with_every_change(capsys) -> None:
+    main(["check", str(EXAMPLES / "baseline-fields.json"), str(EXAMPLES / "current-fields.json"), "--format", "json"])
+
+    payload = json.loads(capsys.readouterr().out)
+
+    assert payload == {
+        "changes": [
+            {"severity": "info", "field_id": "customfield_10003", "message": "added: Risk score"},
+            {"severity": "breaking", "field_id": "customfield_10001", "message": "type changed from option to array"},
+            {"severity": "warning", "field_id": "customfield_10002", "message": "renamed from Data domain to Data product"},
+        ]
+    }
+
+
+def test_check_without_drift_exits_zero(capsys) -> None:
+    baseline = str(EXAMPLES / "baseline-fields.json")
+
+    assert main(["check", baseline, baseline]) == 0
+    assert capsys.readouterr().out == "Summary: 0 breaking, 0 warning, 0 info\n"

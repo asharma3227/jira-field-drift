@@ -1,15 +1,18 @@
+import base64
 import io
 import json
 import re
 from email.message import Message
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import BaseHandler, Request
 from urllib.response import addinfourl
 
 import pytest
 
 from jira_field_drift import snapshot
-from jira_field_drift.snapshot import fetch_jira_fields_from_environment, read_snapshot
+from jira_field_drift.models import Field
+from jira_field_drift.snapshot import fetch_jira_fields_from_environment, read_snapshot, write_snapshot
 
 
 VALID_FIELD = {"id": "customfield_1", "name": "Tier"}
@@ -158,4 +161,106 @@ def test_fetch_rejects_malformed_field_entries(fake_jira, entry: object, expecte
     fake_jira.respond([{"id": "summary", "name": "Summary", "schema": {"type": "string"}}, entry])
 
     with pytest.raises(RuntimeError, match=re.escape(f"Jira returned an unexpected field entry at {expected}")):
+        fetch_jira_fields_from_environment()
+
+
+JIRA_FIELDS = [
+    {
+        "id": "customfield_10001",
+        "key": "customfield_10001",
+        "name": "Customer tier",
+        "custom": True,
+        "isLocked": False,
+        "schema": {"type": "option", "custom": "com.atlassian.jira.plugin.system.customfieldtypes:select", "customId": 10001},
+        "clauseNames": ["cf[10001]", "Customer tier"],
+    },
+    {"id": "issuekey", "key": "issuekey", "name": "Key", "custom": False},
+]
+
+
+def test_field_from_jira_keeps_only_the_minimal_metadata() -> None:
+    assert Field.from_jira(JIRA_FIELDS[0]) == Field(
+        id="customfield_10001",
+        name="Customer tier",
+        schema_type="option",
+        schema_custom="com.atlassian.jira.plugin.system.customfieldtypes:select",
+        schema_custom_id=10001,
+        key="customfield_10001",
+        is_locked=False,
+    )
+    assert Field.from_jira(JIRA_FIELDS[1]) == Field(id="issuekey", name="Key", key="issuekey")
+
+
+def test_write_snapshot_is_sorted_deterministic_and_round_trips(tmp_path: Path) -> None:
+    fields = [Field(id="summary", name="Summary", schema_type="string"), Field.from_jira(JIRA_FIELDS[0]), Field(id="issuekey", name="Key")]
+    first, second = tmp_path / "first.json", tmp_path / "second.json"
+
+    write_snapshot(first, fields)
+    write_snapshot(second, list(reversed(fields)))
+
+    text = first.read_text(encoding="utf-8")
+    assert text == second.read_text(encoding="utf-8")
+    assert text.endswith("}\n")
+    payload = json.loads(text)
+    assert payload["version"] == 1
+    assert [entry["id"] for entry in payload["fields"]] == ["customfield_10001", "issuekey", "summary"]
+    assert read_snapshot(first) == sorted(fields, key=lambda field: field.id)
+
+
+@pytest.mark.parametrize(
+    ("environment", "missing"),
+    [
+        ({}, "JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN"),
+        ({"JIRA_BASE_URL": "https://your-site.atlassian.net", "JIRA_EMAIL": "you@example.com"}, "JIRA_API_TOKEN"),
+        ({"JIRA_BASE_URL": "/", "JIRA_EMAIL": "you@example.com", "JIRA_API_TOKEN": "secret-token"}, "JIRA_BASE_URL"),
+    ],
+)
+def test_fetch_lists_missing_environment_variables(monkeypatch: pytest.MonkeyPatch, fake_jira, environment: dict, missing: str) -> None:
+    for name in ("JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+
+    with pytest.raises(ValueError, match=f"missing required environment variable\\(s\\): {missing}$"):
+        fetch_jira_fields_from_environment()
+    assert fake_jira.requests == []
+
+
+@pytest.mark.usefixtures("jira_env")
+def test_fetch_sends_basic_auth_to_the_field_endpoint(monkeypatch: pytest.MonkeyPatch, fake_jira) -> None:
+    monkeypatch.setenv("JIRA_BASE_URL", "https://your-site.atlassian.net/")
+    fake_jira.respond(JIRA_FIELDS)
+
+    fields = fetch_jira_fields_from_environment()
+
+    assert [field.id for field in fields] == ["customfield_10001", "issuekey"]
+    (request,) = fake_jira.requests
+    assert request.full_url == "https://your-site.atlassian.net/rest/api/3/field"
+    assert request.get_method() == "GET"
+    assert request.get_header("Accept") == "application/json"
+    expected = base64.b64encode(b"you@example.com:secret-token").decode("ascii")
+    assert request.get_header("Authorization") == f"Basic {expected}"
+
+
+@pytest.mark.usefixtures("jira_env")
+def test_fetch_reports_http_errors(fake_jira) -> None:
+    fake_jira.fail(HTTPError("https://your-site.atlassian.net/rest/api/3/field", 500, "Server Error", Message(), None))
+
+    with pytest.raises(RuntimeError, match="Jira returned HTTP 500"):
+        fetch_jira_fields_from_environment()
+
+
+@pytest.mark.usefixtures("jira_env")
+def test_fetch_reports_unreachable_sites(fake_jira) -> None:
+    fake_jira.fail(URLError("nodename nor servname provided"))
+
+    with pytest.raises(RuntimeError, match="could not reach Jira; verify JIRA_BASE_URL and network access"):
+        fetch_jira_fields_from_environment()
+
+
+@pytest.mark.usefixtures("jira_env")
+def test_fetch_rejects_payloads_that_are_not_field_lists(fake_jira) -> None:
+    fake_jira.respond({"errorMessages": ["Something went wrong"]})
+
+    with pytest.raises(RuntimeError, match="unexpected field payload: expected an array, got object"):
         fetch_jira_fields_from_environment()

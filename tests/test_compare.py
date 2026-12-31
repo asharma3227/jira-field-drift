@@ -35,3 +35,25 @@ def test_rejects_duplicate_field_ids_instead_of_collapsing_them(side: str) -> No
 
     with pytest.raises(ValueError, match=f"{side} contains duplicate field id\\(s\\): customfield_1"):
         compare_fields(baseline, current)
+
+
+def test_reports_custom_type_changes_when_the_json_type_is_unchanged() -> None:
+    changes = compare_fields([field("customfield_1", "Tier", "option", "select")], [field("customfield_1", "Tier", "option", "radiobuttons")])
+
+    assert [(change.severity, change.message) for change in changes] == [
+        (Severity.BREAKING, "custom type changed from select to radiobuttons"),
+    ]
+
+
+def test_reports_only_the_type_change_when_both_type_and_custom_type_change() -> None:
+    changes = compare_fields([field("customfield_1", "Tier", "option", "select")], [field("customfield_1", "Tier", "array", "multiselect")])
+
+    assert [change.message for change in changes] == ["type changed from option to array"]
+
+
+def test_describes_missing_schema_values() -> None:
+    changes = compare_fields([Field(id="customfield_1", name="Tier")], [Field(id="customfield_1", name="Tier", schema_type="string", schema_custom="textfield")])
+
+    assert [change.message for change in changes] == ["type changed from unknown to string"]
+    changes = compare_fields([Field(id="customfield_1", name="Tier", schema_type="string", schema_custom="textfield")], [Field(id="customfield_1", name="Tier", schema_type="string")])
+    assert [change.message for change in changes] == ["custom type changed from textfield to none"]
