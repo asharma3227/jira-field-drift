@@ -102,7 +102,7 @@ Snapshots are written in format version 2. Version 1 snapshots written by jira-f
 
 ```bash
 jira-field-drift check jira-fields-baseline.json jira-fields-current.json
-echo $? # 0: no breaking changes; 2: breaking changes found; 1: the check could not run
+echo $? # 0: no breaking changes; 2: breaking changes found; 1: the check could not run (including invalid arguments)
 ```
 
 Renames are warnings because Jira keeps the field ID, but they still break anything that refers to a field by its display name, such as JQL filters, dashboards or column mappings. To fail on warnings as well, use `--fail-on warning`:

@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 from .compare import Severity, compare_fields
 from .report import render_json, render_markdown, render_text
@@ -21,8 +22,16 @@ FAIL_ON = {
 }
 
 
+class ArgumentParser(argparse.ArgumentParser):
+    """Exit with status 1 on usage errors; argparse's default of 2 means "drift found" here."""
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(1, f"{self.prog}: error: {message}\n")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="jira-field-drift", description="Detect Jira field metadata drift.")
+    parser = ArgumentParser(prog="jira-field-drift", description="Detect Jira field metadata drift.")
     commands = parser.add_subparsers(dest="command", required=True)
     snapshot = commands.add_parser("snapshot", help="Fetch field metadata and write a snapshot.")
     snapshot.add_argument("--output", type=Path, required=True, help="Output JSON snapshot path.")

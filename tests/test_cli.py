@@ -167,3 +167,22 @@ def test_check_markdown_output(capsys) -> None:
     assert result == 2
     assert output.startswith("### Jira field drift: 2 breaking, 3 warning, 2 info\n")
     assert "| **Breaking** | `customfield_10001` Customer tier | type changed from option to array |" in output
+
+
+@pytest.mark.parametrize("argv", [[], ["check"], ["check", "baseline.json"], ["check", "a.json", "b.json", "--format", "xml"], ["--bogus"]])
+def test_usage_errors_exit_1_so_they_are_not_mistaken_for_drift(capsys, argv) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        main(argv)
+
+    assert exit_info.value.code == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "error:" in captured.err
+
+
+def test_help_still_exits_0(capsys) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        main(["check", "--help"])
+
+    assert exit_info.value.code == 0
+    assert "--fail-on" in capsys.readouterr().out
