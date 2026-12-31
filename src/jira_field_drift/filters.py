@@ -72,11 +72,13 @@ def _parse_accepted(raw: Any) -> AcceptedChange:
         raise ValueError(f"unknown key(s): {', '.join(unknown)}")
     if not isinstance(raw.get("field_id"), str) or not raw["field_id"]:
         raise ValueError("'field_id' must be a non-empty string")
-    if raw.get("kind") not in _KINDS:
+    # Check the type first: an unhashable value such as a list cannot be looked up in a set.
+    if not isinstance(raw.get("kind"), str) or raw["kind"] not in _KINDS:
         raise ValueError(f"'kind' must be one of: {', '.join(sorted(_KINDS))}")
     for key in ("context_id", "option_id"):
-        if key in raw and not isinstance(raw[key], str):
-            raise ValueError(f"'{key}' must be a string")
+        # null matches field-level changes, exactly as the JSON report prints them.
+        if raw.get(key) is not None and not isinstance(raw[key], str):
+            raise ValueError(f"'{key}' must be a string or null")
     for key in ("before", "after"):
         if key in raw and raw[key] is not None and not isinstance(raw[key], (str, bool)):
             raise ValueError(f"'{key}' must be a string, boolean or null, got {json_type_name(raw[key])}")

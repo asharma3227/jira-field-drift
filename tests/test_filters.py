@@ -87,8 +87,10 @@ def test_read_accepted_parses_criteria_and_reason(tmp_path: Path) -> None:
         ({"accepted": ["customfield_1"]}, "accepted[0]: expected an object, got string"),
         ({"accepted": [{"kind": "renamed"}]}, "accepted[0]: 'field_id' must be a non-empty string"),
         ({"accepted": [{"field_id": "customfield_1"}]}, "accepted[0]: 'kind' must be one of: context_added, "),
+        ({"accepted": [{"field_id": "customfield_1", "kind": ["renamed"]}]}, "accepted[0]: 'kind' must be one of: context_added, "),
+        ({"accepted": [{"field_id": "customfield_1", "kind": {"renamed": True}}]}, "accepted[0]: 'kind' must be one of: context_added, "),
         ({"accepted": [{"field_id": "customfield_1", "kind": "renamed", "severity": "info"}]}, "accepted[0]: unknown key(s): severity"),
-        ({"accepted": [{"field_id": "customfield_1", "kind": "option_removed", "option_id": 10100}]}, "accepted[0]: 'option_id' must be a string"),
+        ({"accepted": [{"field_id": "customfield_1", "kind": "option_removed", "option_id": 10100}]}, "accepted[0]: 'option_id' must be a string or null"),
         ({"accepted": [{"field_id": "customfield_1", "kind": "renamed", "after": ["a"]}]}, "accepted[0]: 'after' must be a string, boolean or null, got array"),
         ({"accepted": [{"field_id": "customfield_1", "kind": "renamed", "reason": 1}]}, "accepted[0]: 'reason' must be a string"),
     ],
@@ -137,3 +139,12 @@ def test_split_accepted_keeps_changes_that_differ_from_the_reviewed_one() -> Non
     remaining, accepted, unused = split_accepted([RENAME], [entry])
 
     assert (remaining, accepted, unused) == ([RENAME], [], [entry])
+
+
+def test_null_context_and_option_ids_match_field_level_changes(tmp_path: Path) -> None:
+    """Entries copied from the JSON report carry "context_id": null for field-level changes."""
+    path = write_accepted(tmp_path, {"accepted": [{"field_id": "customfield_1", "kind": "renamed", "context_id": None, "option_id": None, "after": "Customer tier"}]})
+
+    remaining, accepted, unused = split_accepted([RENAME, REMOVED_OPTION], read_accepted(path))
+
+    assert (remaining, accepted, unused) == ([REMOVED_OPTION], [RENAME], [])
