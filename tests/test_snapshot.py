@@ -71,3 +71,13 @@ def test_read_snapshot_accepts_minimal_and_null_optional_values(tmp_path: Path) 
     fields = read_snapshot(path)
 
     assert [(field.id, field.name, field.schema_type) for field in fields] == [("customfield_1", "Tier", None), ("customfield_2", "", None)]
+
+
+def test_read_snapshot_rejects_duplicate_field_ids(tmp_path: Path) -> None:
+    entries = [VALID_FIELD, {"id": "customfield_2", "name": "Other"}, {"id": "customfield_1", "name": "Tier (copy)"}]
+    path = write_json(tmp_path / "snapshot.json", {"version": 1, "fields": entries})
+
+    with pytest.raises(ValueError) as error:
+        read_snapshot(path)
+
+    assert str(error.value) == f"{path}: duplicate field id(s): customfield_1"

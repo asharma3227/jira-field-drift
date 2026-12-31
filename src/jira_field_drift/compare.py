@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
-from .models import Field
+from .models import Field, duplicate_field_ids
 
 
 class Severity(str, Enum):
@@ -22,7 +22,15 @@ class Change:
 
 
 def compare_fields(baseline: list[Field], current: list[Field]) -> list[Change]:
-    """Compare snapshots by Jira's stable field ID, not mutable display name."""
+    """Compare snapshots by Jira's stable field ID, not mutable display name.
+
+    Raises ValueError if either side repeats a field ID, because silently
+    keeping only one of the entries could hide real drift.
+    """
+    for label, fields in (("baseline", baseline), ("current", current)):
+        duplicates = duplicate_field_ids(fields)
+        if duplicates:
+            raise ValueError(f"{label} contains duplicate field id(s): {', '.join(duplicates)}")
     old = {field.id: field for field in baseline}
     new = {field.id: field for field in current}
     changes: list[Change] = []

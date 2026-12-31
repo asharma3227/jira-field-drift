@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from .models import Field, json_type_name
+from .models import Field, duplicate_field_ids, json_type_name
 
 
 def write_snapshot(path: Path, fields: list[Field]) -> None:
@@ -44,6 +44,9 @@ def read_snapshot(path: Path) -> list[Field]:
             fields.append(Field.from_snapshot(item))
         except ValueError as error:
             raise ValueError(f"{path}: fields[{index}]: {error}") from error
+    duplicates = duplicate_field_ids(fields)
+    if duplicates:
+        raise ValueError(f"{path}: duplicate field id(s): {', '.join(duplicates)}")
     return fields
 
 

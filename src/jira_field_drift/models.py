@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import asdict, dataclass
 from dataclasses import fields as dataclass_fields
-from typing import Any
+from typing import Any, Iterable
 
 
 def json_type_name(value: Any) -> str:
@@ -80,3 +81,9 @@ class Field:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def duplicate_field_ids(fields: Iterable[Field]) -> list[str]:
+    """Return the sorted IDs that occur more than once; IDs must be unique per snapshot."""
+    counts = Counter(field.id for field in fields)
+    return sorted(field_id for field_id, count in counts.items() if count > 1)

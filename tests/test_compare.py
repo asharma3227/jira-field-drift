@@ -1,3 +1,5 @@
+import pytest
+
 from jira_field_drift.compare import Severity, compare_fields
 from jira_field_drift.models import Field
 
@@ -23,3 +25,13 @@ def test_identifies_type_rename_addition_and_removal() -> None:
 def test_uses_field_id_as_the_identity() -> None:
     changes = compare_fields([field("customfield_1", "Tier")], [field("customfield_1", "Tier")])
     assert changes == []
+
+
+@pytest.mark.parametrize("side", ["baseline", "current"])
+def test_rejects_duplicate_field_ids_instead_of_collapsing_them(side: str) -> None:
+    unique = [field("customfield_1", "Tier")]
+    duplicated = [field("customfield_1", "Tier"), field("customfield_1", "Tier", "array", "multiselect")]
+    baseline, current = (duplicated, unique) if side == "baseline" else (unique, duplicated)
+
+    with pytest.raises(ValueError, match=f"{side} contains duplicate field id\\(s\\): customfield_1"):
+        compare_fields(baseline, current)
