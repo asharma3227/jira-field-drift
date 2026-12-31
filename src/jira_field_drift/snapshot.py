@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
+import socket
 import time
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
@@ -56,6 +58,11 @@ _sleep = time.sleep
 RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
 MAX_ATTEMPTS = 4
 MAX_RETRY_DELAY_SECONDS = 60.0
+REQUEST_TIMEOUT_SECONDS = 30
+# socket.timeout only became an alias of TimeoutError in Python 3.10.
+_TIMEOUTS = (socket.timeout, TimeoutError)
+# Failures of an established connection, which are usually transient for a GET.
+_TRANSIENT_NETWORK_ERRORS = (*_TIMEOUTS, ConnectionError, http.client.HTTPException)
 
 
 # Version 2 added schema_items. Bumping the version makes older releases, which
@@ -123,6 +130,10 @@ class JiraConnection:
         if url.scheme.lower() != "https" or not url.netloc:
             # Basic authentication sends the API token with every request; never allow it over plain HTTP.
             raise ValueError("JIRA_BASE_URL must be an https:// URL such as https://your-site.atlassian.net")
+        try:
+            url.port
+        except ValueError as error:
+            raise ValueError(f"JIRA_BASE_URL has an invalid port ({error}); use a URL such as https://your-site.atlassian.net") from error
         credentials = base64.b64encode(f"{email}:{token}".encode("utf-8")).decode("ascii")
         return cls(base_url=base_url, authorization=f"Basic {credentials}")
 
@@ -132,7 +143,7 @@ class JiraConnection:
         attempt = 1
         while True:
             try:
-                with _urlopen(request, timeout=30) as response:
+                with _urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
                     body = response.read()
                     content_type = response.headers.get("Content-Type") or "unknown"
                 break
@@ -140,8 +151,14 @@ class JiraConnection:
                 delay = _retry_delay(error, attempt)
                 if delay is None:
                     raise JiraError(_describe_http_error(error, path, attempt), error.code) from error
-            except URLError as error:
-                raise JiraError("could not reach Jira; verify JIRA_BASE_URL and network access") from error
+            except http.client.InvalidURL as error:
+                raise JiraError(f"JIRA_BASE_URL is not a valid URL ({error})") from error
+            except (URLError, *_TRANSIENT_NETWORK_ERRORS) as error:
+                # urllib wraps failures to connect in URLError; failures while reading the body arrive unwrapped.
+                reason = error.reason if isinstance(error, URLError) else error
+                if not isinstance(reason, _TRANSIENT_NETWORK_ERRORS) or attempt >= MAX_ATTEMPTS:
+                    raise JiraError(_describe_network_error(reason, path, attempt)) from error
+                delay = float(2 ** (attempt - 1))
             _sleep(delay)
             attempt += 1
 
@@ -178,6 +195,16 @@ def parse_retry_after(value: str | None) -> float | None:
     if when.tzinfo is None:
         when = when.replace(tzinfo=timezone.utc)
     return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+
+
+def _describe_network_error(reason: object, path: str, attempts: int) -> str:
+    if isinstance(reason, _TIMEOUTS):
+        message = f"Jira did not respond within {REQUEST_TIMEOUT_SECONDS} seconds to {path}"
+    elif isinstance(reason, _TRANSIENT_NETWORK_ERRORS):
+        message = f"the connection to Jira failed during {path} ({type(reason).__name__}{f': {reason}' if str(reason) else ''})"
+    else:
+        return f"could not reach Jira; verify JIRA_BASE_URL and network access ({reason})"
+    return f"{message} after {attempts} attempts" if attempts > 1 else message
 
 
 def _describe_http_error(error: HTTPError, path: str, attempts: int = 1) -> str:

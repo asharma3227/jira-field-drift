@@ -92,7 +92,7 @@ This reads `GET /rest/api/3/field/{fieldId}/context` for every custom field, and
 
 `JIRA_BASE_URL` must start with `https://`; the CLI refuses plain HTTP because the API token is sent with every request.
 
-Rate-limited (`429`) and temporarily failing (`500`, `502`, `503`, `504`) requests are retried up to three times. The CLI waits for the `Retry-After` header when Jira sends one, and otherwise backs off for 1, 2 and 4 seconds; if Jira asks for a wait longer than 60 seconds the command stops with an error instead.
+Rate-limited (`429`) and temporarily failing (`500`, `502`, `503`, `504`) requests, requests that get no response within 30 seconds, and dropped connections are retried up to three times. The CLI waits for the `Retry-After` header when Jira sends one, and otherwise backs off for 1, 2 and 4 seconds; if Jira asks for a wait longer than 60 seconds the command stops with an error instead.
 
 The command calls Jira Cloud's `GET /rest/api/3/field` endpoint and persists only these fields: ID, name, schema type, array item type, custom type, custom ID, key, and lock state; with `--include-options` it adds context IDs and names, and option IDs, values, disabled flags and parent option IDs. Jira returns fields visible to the authenticated user; use a consistent service account for meaningful comparisons. See the [Atlassian API documentation](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-fields/).
 

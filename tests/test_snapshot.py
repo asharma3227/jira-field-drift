@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import io
+import socket
 import json
 import re
 from datetime import datetime, timedelta, timezone
@@ -478,3 +480,69 @@ def test_to_dict_orders_contexts_and_options_built_in_any_order() -> None:
 
     assert [context["id"] for context in data["contexts"]] == ["10200", "10300"]
     assert [option["id"] for option in data["contexts"][0]["options"]] == ["10100", "10101"]
+
+
+@pytest.mark.usefixtures("jira_env")
+@pytest.mark.parametrize("error", [socket.timeout("timed out"), TimeoutError("timed out"), ConnectionResetError(54, "Connection reset by peer"), http.client.IncompleteRead(b"[", 10)])
+def test_fetch_retries_timeouts_and_dropped_connections_while_reading(fake_jira, error: Exception) -> None:
+    fake_jira.fail_read(error)
+    fake_jira.respond(JIRA_FIELDS)
+
+    assert len(fetch_jira_fields_from_environment()) == 3
+    assert fake_jira.sleeps == [1.0]
+
+
+@pytest.mark.usefixtures("jira_env")
+def test_fetch_retries_connection_timeouts(fake_jira) -> None:
+    fake_jira.fail(URLError(socket.timeout("timed out")))
+    fake_jira.respond(JIRA_FIELDS)
+
+    assert len(fetch_jira_fields_from_environment()) == 3
+    assert fake_jira.sleeps == [1.0]
+
+
+@pytest.mark.usefixtures("jira_env")
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (socket.timeout("timed out"), "Jira did not respond within 30 seconds to /rest/api/3/field after 4 attempts"),
+        (http.client.IncompleteRead(b"[", 10), "the connection to Jira failed during /rest/api/3/field (IncompleteRead: IncompleteRead(1 bytes read, 10 more expected)) after 4 attempts"),
+        (http.client.RemoteDisconnected(), "the connection to Jira failed during /rest/api/3/field (RemoteDisconnected) after 4 attempts"),
+    ],
+)
+def test_fetch_gives_up_on_persistent_network_failures(fake_jira, error: Exception, expected: str) -> None:
+    for _ in range(snapshot.MAX_ATTEMPTS):
+        fake_jira.fail_read(error)
+
+    with pytest.raises(RuntimeError) as raised:
+        fetch_jira_fields_from_environment()
+
+    assert str(raised.value) == expected
+    assert fake_jira.sleeps == [1.0, 2.0, 4.0]
+
+
+@pytest.mark.usefixtures("jira_env")
+def test_fetch_does_not_retry_name_resolution_failures(fake_jira) -> None:
+    fake_jira.fail(URLError(socket.gaierror(8, "nodename nor servname provided, or not known")))
+
+    with pytest.raises(RuntimeError, match=re.escape("could not reach Jira; verify JIRA_BASE_URL and network access ([Errno 8] nodename nor servname")):
+        fetch_jira_fields_from_environment()
+    assert fake_jira.sleeps == []
+
+
+@pytest.mark.usefixtures("jira_env")
+def test_fetch_reports_invalid_urls_without_retrying(fake_jira) -> None:
+    fake_jira.fail(http.client.InvalidURL("URL can't contain control characters"))
+
+    with pytest.raises(RuntimeError, match=re.escape("JIRA_BASE_URL is not a valid URL (URL can't contain control characters)")):
+        fetch_jira_fields_from_environment()
+    assert fake_jira.sleeps == []
+
+
+@pytest.mark.usefixtures("jira_env")
+def test_fetch_rejects_base_urls_with_an_invalid_port(monkeypatch: pytest.MonkeyPatch, fake_jira) -> None:
+    monkeypatch.setenv("JIRA_BASE_URL", "https://your-site.atlassian.net:abc")
+
+    with pytest.raises(ValueError, match="JIRA_BASE_URL has an invalid port"):
+        fetch_jira_fields_from_environment()
+    assert fake_jira.requests == []

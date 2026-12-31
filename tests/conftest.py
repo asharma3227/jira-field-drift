@@ -13,12 +13,15 @@ from jira_field_drift import snapshot
 
 
 class FakeResponse:
-    def __init__(self, body: bytes, content_type: str) -> None:
+    def __init__(self, body: bytes, content_type: str, read_error: Exception | None = None) -> None:
         self._body = body
+        self._read_error = read_error
         self.headers = Message()
         self.headers["Content-Type"] = content_type
 
     def read(self) -> bytes:
+        if self._read_error is not None:
+            raise self._read_error
         return self._body
 
     def __enter__(self) -> "FakeResponse":
@@ -54,6 +57,10 @@ class FakeJira:
     def respond(self, payload: Any = None, *, body: bytes | None = None, content_type: str = "application/json") -> None:
         data = body if body is not None else json.dumps(payload).encode("utf-8")
         self._queue.append(lambda request: FakeResponse(data, content_type))
+
+    def fail_read(self, error: Exception) -> None:
+        """Answer with headers, then fail while the body is read (as timeouts and dropped connections do)."""
+        self._queue.append(lambda request: FakeResponse(b"", "application/json", read_error=error))
 
     def fail(self, error: Exception) -> None:
         def raise_error(request: Request) -> FakeResponse:
