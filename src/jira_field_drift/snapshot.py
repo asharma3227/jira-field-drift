@@ -5,8 +5,11 @@ from __future__ import annotations
 import base64
 import json
 import os
+import time
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -37,6 +40,14 @@ _OPENER = _build_opener()
 
 def _urlopen(request: Request, timeout: float) -> Any:
     return _OPENER.open(request, timeout=timeout)  # noqa: S310 - URL comes from explicit user configuration
+
+
+_sleep = time.sleep
+
+# Rate limiting and transient server failures are worth retrying; nothing else is.
+RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
+MAX_ATTEMPTS = 4
+MAX_RETRY_DELAY_SECONDS = 60.0
 
 
 def write_snapshot(path: Path, fields: list[Field]) -> None:
@@ -103,14 +114,21 @@ class JiraConnection:
     def get_json(self, path: str) -> Any:
         """GET a REST API path such as /rest/api/3/field and decode its JSON body."""
         request = Request(f"{self.base_url}{path}", headers={"Accept": "application/json", "Authorization": self.authorization})
-        try:
-            with _urlopen(request, timeout=30) as response:
-                body = response.read()
-                content_type = response.headers.get("Content-Type") or "unknown"
-        except HTTPError as error:
-            raise RuntimeError(_describe_http_error(error, path)) from error
-        except URLError as error:
-            raise RuntimeError("could not reach Jira; verify JIRA_BASE_URL and network access") from error
+        attempt = 1
+        while True:
+            try:
+                with _urlopen(request, timeout=30) as response:
+                    body = response.read()
+                    content_type = response.headers.get("Content-Type") or "unknown"
+                break
+            except HTTPError as error:
+                delay = _retry_delay(error, attempt)
+                if delay is None:
+                    raise RuntimeError(_describe_http_error(error, path, attempt)) from error
+            except URLError as error:
+                raise RuntimeError("could not reach Jira; verify JIRA_BASE_URL and network access") from error
+            _sleep(delay)
+            attempt += 1
 
         try:
             return json.loads(body.decode("utf-8"))
@@ -122,7 +140,32 @@ class JiraConnection:
             ) from error
 
 
-def _describe_http_error(error: HTTPError, path: str) -> str:
+def _retry_delay(error: HTTPError, attempt: int) -> float | None:
+    """Seconds to wait before retrying a failed request, or None to give up."""
+    if error.code not in RETRYABLE_STATUSES or attempt >= MAX_ATTEMPTS:
+        return None
+    retry_after = parse_retry_after(error.headers.get("Retry-After") if error.headers else None)
+    delay = retry_after if retry_after is not None else float(2 ** (attempt - 1))
+    return delay if delay <= MAX_RETRY_DELAY_SECONDS else None
+
+
+def parse_retry_after(value: str | None) -> float | None:
+    """Parse a Retry-After header given either as delay-seconds or as an HTTP-date."""
+    if value is None:
+        return None
+    value = value.strip()
+    if value.isdigit():
+        return float(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+
+
+def _describe_http_error(error: HTTPError, path: str, attempts: int = 1) -> str:
     """Turn an HTTP error into a message that says what to fix."""
     if 300 <= error.code < 400:
         location = error.headers.get("Location") if error.headers else None
@@ -139,8 +182,15 @@ def _describe_http_error(error: HTTPError, path: str) -> str:
         )
     elif error.code == 404:
         message = f"Jira returned HTTP 404 for {path}; check that JIRA_BASE_URL is the site root, such as https://your-site.atlassian.net, with no extra path"
+    elif error.code == 429:
+        message = f"Jira is rate limiting requests to {path} (HTTP 429); try again later"
+        retry_after = error.headers.get("Retry-After") if error.headers else None
+        if retry_after:
+            message += f" (Retry-After: {retry_after})"
     else:
         message = f"Jira returned HTTP {error.code} for {path}"
+    if attempts > 1:
+        message += f" after {attempts} attempts"
     detail = _jira_error_detail(error)
     return f"{message} (Jira said: {detail})" if detail else message
 

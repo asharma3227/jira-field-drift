@@ -1,8 +1,12 @@
+from __future__ import annotations
+
 import base64
 import io
 import json
 import re
+from datetime import datetime, timedelta, timezone
 from email.message import Message
+from email.utils import format_datetime
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import BaseHandler, Request
@@ -12,7 +16,7 @@ import pytest
 
 from jira_field_drift import snapshot
 from jira_field_drift.models import Field
-from jira_field_drift.snapshot import fetch_jira_fields_from_environment, read_snapshot, write_snapshot
+from jira_field_drift.snapshot import fetch_jira_fields_from_environment, parse_retry_after, read_snapshot, write_snapshot
 
 
 VALID_FIELD = {"id": "customfield_1", "name": "Tier"}
@@ -242,17 +246,11 @@ def test_fetch_sends_basic_auth_to_the_field_endpoint(monkeypatch: pytest.Monkey
     assert request.get_header("Authorization") == f"Basic {expected}"
 
 
-@pytest.mark.usefixtures("jira_env")
-def test_fetch_reports_http_errors(fake_jira) -> None:
-    fake_jira.fail(HTTPError("https://your-site.atlassian.net/rest/api/3/field", 500, "Server Error", Message(), None))
-
-    with pytest.raises(RuntimeError, match="Jira returned HTTP 500"):
-        fetch_jira_fields_from_environment()
-
-
-def http_error(code: int, body: bytes = b"", content_type: str = "application/json") -> HTTPError:
+def http_error(code: int, body: bytes = b"", content_type: str = "application/json", retry_after: str | None = None) -> HTTPError:
     headers = Message()
     headers["Content-Type"] = content_type
+    if retry_after is not None:
+        headers["Retry-After"] = retry_after
     return HTTPError("https://your-site.atlassian.net/rest/api/3/field", code, "error", headers, io.BytesIO(body))
 
 
@@ -310,3 +308,68 @@ def test_fetch_rejects_payloads_that_are_not_field_lists(fake_jira) -> None:
 
     with pytest.raises(RuntimeError, match="unexpected field payload: expected an array, got object"):
         fetch_jira_fields_from_environment()
+
+
+@pytest.mark.usefixtures("jira_env")
+@pytest.mark.parametrize("code", [429, 500, 502, 503, 504])
+def test_fetch_retries_transient_failures_with_exponential_backoff(fake_jira, code: int) -> None:
+    fake_jira.fail(http_error(code))
+    fake_jira.fail(http_error(code))
+    fake_jira.respond(JIRA_FIELDS)
+
+    fields = fetch_jira_fields_from_environment()
+
+    assert len(fields) == 2
+    assert len(fake_jira.requests) == 3
+    assert fake_jira.sleeps == [1.0, 2.0]
+
+
+@pytest.mark.usefixtures("jira_env")
+def test_fetch_honours_retry_after_seconds(fake_jira) -> None:
+    fake_jira.fail(http_error(429, retry_after="7"))
+    fake_jira.respond(JIRA_FIELDS)
+
+    fetch_jira_fields_from_environment()
+
+    assert fake_jira.sleeps == [7.0]
+
+
+@pytest.mark.usefixtures("jira_env")
+def test_fetch_gives_up_after_the_attempt_limit(fake_jira) -> None:
+    for _ in range(snapshot.MAX_ATTEMPTS):
+        fake_jira.fail(http_error(503))
+
+    with pytest.raises(RuntimeError, match=f"Jira returned HTTP 503 for /rest/api/3/field after {snapshot.MAX_ATTEMPTS} attempts$"):
+        fetch_jira_fields_from_environment()
+    assert fake_jira.sleeps == [1.0, 2.0, 4.0]
+
+
+@pytest.mark.usefixtures("jira_env")
+def test_fetch_does_not_wait_for_excessive_retry_after(fake_jira) -> None:
+    fake_jira.fail(http_error(429, retry_after="3600"))
+
+    with pytest.raises(RuntimeError, match=re.escape("Jira is rate limiting requests to /rest/api/3/field (HTTP 429); try again later (Retry-After: 3600)")):
+        fetch_jira_fields_from_environment()
+    assert fake_jira.sleeps == []
+
+
+@pytest.mark.usefixtures("jira_env")
+@pytest.mark.parametrize("code", [400, 401, 403, 404, 501])
+def test_fetch_does_not_retry_permanent_failures(fake_jira, code: int) -> None:
+    fake_jira.fail(http_error(code))
+
+    with pytest.raises(RuntimeError):
+        fetch_jira_fields_from_environment()
+    assert len(fake_jira.requests) == 1
+    assert fake_jira.sleeps == []
+
+
+def test_parse_retry_after_accepts_seconds_and_http_dates() -> None:
+    assert parse_retry_after(None) is None
+    assert parse_retry_after(" 12 ") == 12.0
+    assert parse_retry_after("soon") is None
+    assert parse_retry_after("-5") is None
+    in_thirty_seconds = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=30), usegmt=True)
+    assert 25.0 <= parse_retry_after(in_thirty_seconds) <= 30.0
+    assert parse_retry_after("Wed, 21 Oct 2015 07:28:00 GMT") == 0.0
+    assert 0.0 < parse_retry_after(format_datetime(datetime.now(timezone.utc) + timedelta(seconds=30)).replace("+0000", "-0000")) <= 30.0

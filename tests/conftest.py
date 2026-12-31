@@ -34,6 +34,7 @@ class FakeJira:
     def __init__(self) -> None:
         self._queue: list[Callable[[Request], FakeResponse]] = []
         self.requests: list[Request] = []
+        self.sleeps: list[float] = []
 
     def respond(self, payload: Any = None, *, body: bytes | None = None, content_type: str = "application/json") -> None:
         data = body if body is not None else json.dumps(payload).encode("utf-8")
@@ -63,4 +64,6 @@ def jira_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def fake_jira(monkeypatch: pytest.MonkeyPatch) -> FakeJira:
     jira = FakeJira()
     monkeypatch.setattr(snapshot, "_urlopen", jira)
+    # Record retry back-off instead of actually sleeping.
+    monkeypatch.setattr(snapshot, "_sleep", jira.sleeps.append)
     return jira
