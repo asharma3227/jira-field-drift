@@ -250,6 +250,52 @@ def test_fetch_reports_http_errors(fake_jira) -> None:
         fetch_jira_fields_from_environment()
 
 
+def http_error(code: int, body: bytes = b"", content_type: str = "application/json") -> HTTPError:
+    headers = Message()
+    headers["Content-Type"] = content_type
+    return HTTPError("https://your-site.atlassian.net/rest/api/3/field", code, "error", headers, io.BytesIO(body))
+
+
+@pytest.mark.usefixtures("jira_env")
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        (401, "Jira rejected the credentials (HTTP 401); check JIRA_EMAIL and JIRA_API_TOKEN"),
+        (403, "Jira denied access to /rest/api/3/field (HTTP 403); check that the account has the required permissions"),
+        (404, "Jira returned HTTP 404 for /rest/api/3/field; check that JIRA_BASE_URL is the site root"),
+        (400, "Jira returned HTTP 400 for /rest/api/3/field"),
+    ],
+)
+def test_fetch_explains_common_http_errors(fake_jira, code: int, expected: str) -> None:
+    fake_jira.fail(http_error(code, b"<html>Oops</html>", "text/html"))
+
+    with pytest.raises(RuntimeError) as error:
+        fetch_jira_fields_from_environment()
+
+    assert str(error.value).startswith(expected)
+    assert "Jira said" not in str(error.value)
+    assert "secret-token" not in str(error.value)
+
+
+@pytest.mark.usefixtures("jira_env")
+def test_fetch_includes_jira_error_messages(fake_jira) -> None:
+    body = json.dumps({"errorMessages": ["Site temporarily unavailable"], "errors": {"field": "is invalid", "ignored": 3}}).encode("utf-8")
+    fake_jira.fail(http_error(400, body))
+
+    with pytest.raises(RuntimeError, match=re.escape("HTTP 400 for /rest/api/3/field (Jira said: Site temporarily unavailable; field: is invalid)")):
+        fetch_jira_fields_from_environment()
+
+
+@pytest.mark.usefixtures("jira_env")
+@pytest.mark.parametrize("body", [b"[1, 2]", b'{"errorMessages": "not a list"}', b"{}"])
+def test_fetch_ignores_error_bodies_without_jira_messages(fake_jira, body: bytes) -> None:
+    fake_jira.fail(http_error(400, body))
+
+    with pytest.raises(RuntimeError) as error:
+        fetch_jira_fields_from_environment()
+    assert str(error.value) == "Jira returned HTTP 400 for /rest/api/3/field"
+
+
 @pytest.mark.usefixtures("jira_env")
 def test_fetch_reports_unreachable_sites(fake_jira) -> None:
     fake_jira.fail(URLError("nodename nor servname provided"))
